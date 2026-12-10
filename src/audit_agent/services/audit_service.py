@@ -91,7 +91,14 @@ class AuditService:
                 f"Secret scan found {len(drafts)} candidate(s)",
                 data={"candidates": len(drafts)},
             )
-            self.findings.save_validated(run.id, drafts, reader)
+            deterministic_saved = self.findings.save_validated(run.id, drafts, reader)
+            findings = self.findings.list_by_run(run.id)
+            self.runs.record_stage(
+                run,
+                "validate",
+                f"Persisted {len(deterministic_saved)} new finding(s); "
+                f"{len(findings)} total",
+            )
 
             agent_result, agent_failed = self._run_security_agent(
                 run,
@@ -101,12 +108,6 @@ class AuditService:
 
             findings = self.findings.list_by_run(run.id)
             counts = severity_counts(findings)
-
-            self.runs.record_stage(
-                run,
-                "validate",
-                f"{len(findings)} finding(s) persisted after validation",
-            )
 
             summary = self._summarize(
                 inventory,
@@ -201,7 +202,7 @@ class AuditService:
         else:
             summary = (
                 f"Security scan completed: {len(inventory.files)} files scanned, "
-                "no findings detected."
+                "no secrets detected."
             )
 
         if agent_failed:
@@ -212,7 +213,5 @@ class AuditService:
                 f"{len(agent_result.drafts)} verified, "
                 f"{agent_result.rejected} rejected."
             )
-        elif self.security_agent is None:
-            summary += " Security agent not configured."
 
         return summary

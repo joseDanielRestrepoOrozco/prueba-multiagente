@@ -108,7 +108,7 @@ class SecurityAgent:
             max_search_results=self.limits.max_search_results,
             max_search_bytes=self.limits.max_search_bytes,
         )
-        validator = EvidenceValidator(reader)
+        validator = EvidenceValidator(reader, allowed_paths=deps.paths)
         usage = RunUsage()
         corrections = 0
 

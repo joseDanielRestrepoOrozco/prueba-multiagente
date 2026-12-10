@@ -77,11 +77,13 @@ def main() -> None:
     try:
         init_db()
 
+        security_agent = build_security_agent() if use_agent else None
+
         with Session(engine) as session:
             run_service, audit_service, finding_service = build_demo_services(
                 session,
                 LocalSnapshotFetcher(target),
-                security_agent=build_security_agent() if use_agent else None,
+                security_agent=security_agent,
             )
             run, _ = run_service.create_or_get(
                 "local/demo",
@@ -92,11 +94,12 @@ def main() -> None:
             findings = finding_service.list_by_run(run.id)
 
             print(outcome.summary)
-            print(
-                f"Status: {outcome.status.value} | findings: {outcome.findings_count} | "
-                f"tokens: {outcome.prompt_tokens} in / {outcome.completion_tokens} out | "
-                f"cost: ${outcome.cost_usd:.6f}"
-            )
+            if security_agent is not None:
+                print(
+                    f"Status: {outcome.status.value} | findings: {outcome.findings_count} | "
+                    f"tokens: {outcome.prompt_tokens} in / {outcome.completion_tokens} out | "
+                    f"cost: ${outcome.cost_usd:.6f}"
+                )
             print()
             for finding in findings:
                 print(f"[{finding.severity.value.upper()}] {finding.title}")

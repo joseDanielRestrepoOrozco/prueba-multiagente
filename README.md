@@ -257,7 +257,7 @@ is intentionally small so it can be migrated to Postgres for production.
 uv run pytest
 ```
 
-The 55 tests cover the API contract, idempotency, HMAC enforcement, event
+The 60 tests cover the API contract, idempotency, HMAC enforcement, event
 recording, service-level claim/stale/retry behavior, snapshot extraction
 (including path traversal), inventory limits, secret detection, secret masking,
 finding persistence, deduplication, audit failure/requeue, the findings API,

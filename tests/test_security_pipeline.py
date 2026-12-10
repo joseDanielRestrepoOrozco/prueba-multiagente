@@ -159,9 +159,21 @@ def test_pipeline_skips_agent_when_not_configured(session: Session, tmp_path) ->
     outcome = audit_service.execute(run)
 
     assert outcome.status == RunStatus.completed
-    assert "Security agent not configured" in outcome.summary
+    assert outcome.summary == (
+        "Security scan completed: 2 files scanned, 1 finding(s) "
+        "(critical: 1, high: 0, medium: 0)."
+    )
 
     events = run_service.list_events(run.id, 200)
     skipped = next(event for event in events if event.stage == "analyze_security_agent")
     assert "skipped" in skipped.message
     assert skipped.level == "info"
+
+
+def test_agentless_validate_event_keeps_baseline_wording(session: Session, tmp_path) -> None:
+    run_service, audit_service, run = _execute(session, tmp_path, None)
+
+    audit_service.execute(run)
+
+    events = {event.stage: event for event in run_service.list_events(run.id, 200)}
+    assert events["validate"].message == "Persisted 1 new finding(s); 1 total"

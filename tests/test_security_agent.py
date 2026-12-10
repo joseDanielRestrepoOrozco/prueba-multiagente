@@ -92,8 +92,13 @@ def _limits(**overrides) -> AgentLimits:
     return AgentLimits(**data)
 
 
-def _agent(turns: list[Callable[[], ModelResponse]], **overrides) -> SecurityAgent:
-    return SecurityAgent(model=_model(turns), limits=_limits(), **overrides)
+def _agent(
+    turns: list[Callable[[], ModelResponse]],
+    *,
+    limits: AgentLimits | None = None,
+    **overrides,
+) -> SecurityAgent:
+    return SecurityAgent(model=_model(turns), limits=limits or _limits(), **overrides)
 
 
 def test_agent_runs_tool_and_returns_validated_findings(
@@ -189,3 +194,38 @@ def test_agent_caps_findings_by_severity(
     assert result.reported == 2
     assert result.rejected == 1
     assert [draft.severity.value for draft in result.drafts] == ["critical"]
+
+
+def test_agent_rejects_findings_outside_the_inventory(
+    repository: CountingReader,
+    run: AuditRun,
+    tmp_path,
+) -> None:
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "vendor.js").write_text(
+        "eval(vendor_payload)\n", encoding="utf-8"
+    )
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "bundle.js").write_text("eval(bundled_payload)\n", encoding="utf-8")
+    findings = [
+        _finding(),
+        _finding(
+            file_path="node_modules/vendor.js",
+            line_start=1,
+            line_end=1,
+            evidence="eval(vendor_payload)",
+        ),
+        _finding(
+            file_path="dist/bundle.js",
+            line_start=1,
+            line_end=1,
+            evidence="eval(bundled_payload)",
+        ),
+    ]
+    agent = _agent([lambda: _review("three", findings)], limits=_limits(correction_rounds=0))
+
+    result = agent.review(run, build_inventory(tmp_path), repository)
+
+    assert [draft.file_path for draft in result.drafts] == ["app.py"]
+    assert result.reported == 3
+    assert result.rejected == 2

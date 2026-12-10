@@ -7,7 +7,7 @@ to the model once for correction; what still fails is dropped.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from audit_agent.agents.security.schema import AgentFinding, SecurityReview
@@ -37,11 +37,23 @@ class EvidenceIssue:
 
 
 class EvidenceValidator:
-    """Validate findings against the snapshot text the tools can read."""
+    """Validate findings against the snapshot text the tools can read.
 
-    def __init__(self, reader: TextReader, *, tolerance: int = 2) -> None:
+    When `allowed_paths` is provided, findings must also cite a file that the
+    tools can reach: a path excluded from the inventory is rejected even if it
+    exists on disk.
+    """
+
+    def __init__(
+        self,
+        reader: TextReader,
+        *,
+        tolerance: int = 2,
+        allowed_paths: Collection[str] | None = None,
+    ) -> None:
         self.reader = reader
         self.tolerance = max(0, tolerance)
+        self.allowed_paths = None if allowed_paths is None else frozenset(allowed_paths)
         self._cache: dict[str, list[str] | None] = {}
 
     def _lines(self, relative_path: str) -> list[str] | None:
@@ -62,6 +74,8 @@ class EvidenceValidator:
         relative_path = safe_relative_path(finding.file_path)
         if relative_path is None:
             return "path is not a safe repository-relative path", None
+        if self.allowed_paths is not None and relative_path not in self.allowed_paths:
+            return f"file {relative_path!r} is not in the repository inventory", None
 
         lines = self._lines(relative_path)
         if lines is None:

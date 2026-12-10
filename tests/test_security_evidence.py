@@ -116,3 +116,21 @@ def test_issue_index_matches_finding_position(tmp_path) -> None:
     issues = validator.validate(review)
 
     assert [issue.index for issue in issues] == [1]
+
+
+def test_path_outside_inventory_is_rejected_even_if_it_exists(tmp_path) -> None:
+    reader = _reader(tmp_path)
+    (tmp_path / "vendor.js").write_text("eval(vendor)\n", encoding="utf-8")
+    validator = EvidenceValidator(reader, allowed_paths={"app.py"})
+
+    issues = validator.validate(
+        _review(
+            file_path="vendor.js",
+            line_start=1,
+            line_end=1,
+            evidence="eval(vendor)",
+        )
+    )
+
+    assert len(issues) == 1
+    assert "not in the repository inventory" in issues[0].reason
