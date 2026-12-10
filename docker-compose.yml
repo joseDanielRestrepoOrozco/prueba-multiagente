@@ -1,0 +1,35 @@
+services:
+  api:
+    build: .
+    command: uvicorn audit_agent.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    environment:
+      AUDIT_DATABASE_URL: sqlite:////app/data/audit.db
+      AUDIT_WEBHOOK_SECRET: ${AUDIT_WEBHOOK_SECRET:-}
+      AUDIT_LOG_LEVEL: ${AUDIT_LOG_LEVEL:-INFO}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health').read()"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    build: .
+    command: python -m audit_agent.worker
+    environment:
+      AUDIT_DATABASE_URL: sqlite:////app/data/audit.db
+      AUDIT_WEBHOOK_SECRET: ${AUDIT_WEBHOOK_SECRET:-}
+      AUDIT_LOG_LEVEL: ${AUDIT_LOG_LEVEL:-INFO}
+      AUDIT_WORKER_POLL_INTERVAL_SECONDS: ${AUDIT_WORKER_POLL_INTERVAL_SECONDS:-2}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      api:
+        condition: service_healthy
