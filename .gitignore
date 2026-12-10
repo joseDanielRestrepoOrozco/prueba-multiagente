@@ -11,3 +11,7 @@ build/
 *.egg-info/
 
 .codegraph/
+
+.agents/
+.atl/
+skills-lock.json

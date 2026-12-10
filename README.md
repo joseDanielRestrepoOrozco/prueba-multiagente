@@ -83,6 +83,26 @@ Rules:
 - `infrastructure/` holds adapters: config, database, GitHub, filesystem,
   redaction, and scanners.
 
+## Agent skill packs
+
+Each product agent loads a focused, read-only instruction pack from
+`src/audit_agent/skills/`:
+
+| Agent | Pack | Adapted from |
+|---|---|---|
+| SecurityAgent | `security/SKILL.md` | `security-reviewer`, `audit-context-building`, OWASP ASVS/Top 10, CWE Top 25 |
+| QualityAgent | `quality/SKILL.md` | `code-review-excellence`, `code-review-expert` |
+| TestingAgent | `testing/SKILL.md` | `test-driven-development`, `systematic-debugging` |
+| ValidatorAgent | `validator/SKILL.md` | `requesting-code-review`, `receiving-code-review` |
+| ChatAgent | `chat/SKILL.md` | review feedback principles, remediation guidance |
+
+The third-party skills installed in `.agents/skills/` are local development
+references. They are not loaded verbatim into the audit agents: those skills
+assume write access, git, and shell commands, while the audit agents are
+read-only and must return the product's structured finding schema. The packs in
+`src/audit_agent/skills/` are the adapted versions. See
+`src/audit_agent/skills/README.md` for sources and security notes.
+
 ## Quickstart
 
 Requirements: Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -178,10 +198,11 @@ is intentionally small so it can be migrated to Postgres for production.
 uv run pytest
 ```
 
-The 22 tests cover the API contract, idempotency, HMAC enforcement, event
+The 24 tests cover the API contract, idempotency, HMAC enforcement, event
 recording, service-level claim/stale/retry behavior, snapshot extraction
 (including path traversal), inventory limits, secret detection, secret masking,
-finding persistence, deduplication, audit failure/requeue, and the findings API.
+finding persistence, deduplication, audit failure/requeue, the findings API,
+and the agent skill-pack loader.
 
 ## Design decisions
 
@@ -211,5 +232,6 @@ finding persistence, deduplication, audit failure/requeue, and the findings API.
 
 ## Next step
 
-Add the LLM security agent (needs a model provider key), then the quality and
-testing dimensions, then the GitHub Action and Telegram conversation.
+Add the LLM security agent using the security skill pack, OpenAI `gpt-6-luna`,
+read-only tools, and structured findings. Then add the quality and testing
+dimensions, the validator, the GitHub Action, and the Telegram conversation.
