@@ -24,6 +24,20 @@ class RunStatus(StrEnum):
     partial = "partial"
 
 
+class Severity(StrEnum):
+    critical = "critical"
+    high = "high"
+    medium = "medium"
+    low = "low"
+    info = "info"
+
+
+class Dimension(StrEnum):
+    security = "security"
+    quality = "quality"
+    testing = "testing"
+
+
 class AuditRun(SQLModel, table=True):
     __tablename__ = "audit_runs"
     __table_args__ = (
@@ -70,3 +84,34 @@ class RunEvent(SQLModel, table=True):
     stage: str
     message: str
     data_json: str | None = None
+
+
+class Finding(SQLModel, table=True):
+    __tablename__ = "findings"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "fingerprint",
+            name="uq_findings_run_fingerprint",
+        ),
+    )
+
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    run_id: str = Field(foreign_key="audit_runs.id", index=True)
+    dimension: Dimension = Field(index=True)
+    severity: Severity = Field(index=True)
+    rule_id: str | None = None
+
+    title: str
+    file_path: str = Field(index=True)
+    line_start: int
+    line_end: int | None = None
+    evidence: str
+    root_cause: str
+    impact: str
+    remediation: str
+
+    confidence: float = 0.5
+    evidence_verified: bool = False
+    fingerprint: str = Field(index=True)
+    created_at: datetime = Field(default_factory=utcnow, index=True)

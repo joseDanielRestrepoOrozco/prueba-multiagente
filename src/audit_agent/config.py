@@ -20,6 +20,15 @@ class Settings(BaseSettings):
     stub_stage_delay_seconds: float = 0.05
     log_level: str = "INFO"
 
+    github_token: str = ""
+    github_api_url: str = "https://api.github.com"
+    snapshot_max_download_bytes: int = 50 * 1024 * 1024
+    snapshot_max_uncompressed_bytes: int = 200 * 1024 * 1024
+    snapshot_max_members: int = 10_000
+    inventory_max_files: int = 2_000
+    inventory_max_file_bytes: int = 200_000
+    max_findings_per_scan: int = 200
+
 
 @lru_cache
 def get_settings() -> Settings:

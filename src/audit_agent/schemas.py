@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from audit_agent.models import RunStatus
+from audit_agent.models import Dimension, RunStatus, Severity
 
 
 class RunCreate(BaseModel):
@@ -59,3 +59,22 @@ class RunEventRead(BaseModel):
     stage: str
     message: str
     data: dict[str, Any] | None = None
+
+
+class FindingRead(BaseModel):
+    id: str
+    run_id: str
+    dimension: Dimension
+    severity: Severity
+    rule_id: str | None
+    title: str
+    file_path: str
+    line_start: int
+    line_end: int | None
+    evidence: str
+    root_cause: str
+    impact: str
+    remediation: str
+    confidence: float
+    evidence_verified: bool
+    created_at: datetime

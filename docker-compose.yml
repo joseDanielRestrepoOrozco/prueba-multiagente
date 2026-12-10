@@ -7,6 +7,7 @@ services:
     environment:
       AUDIT_DATABASE_URL: sqlite:////app/data/audit.db
       AUDIT_WEBHOOK_SECRET: ${AUDIT_WEBHOOK_SECRET:-}
+      AUDIT_GITHUB_TOKEN: ${AUDIT_GITHUB_TOKEN:-}
       AUDIT_LOG_LEVEL: ${AUDIT_LOG_LEVEL:-INFO}
     volumes:
       - ./data:/app/data
@@ -26,6 +27,7 @@ services:
     environment:
       AUDIT_DATABASE_URL: sqlite:////app/data/audit.db
       AUDIT_WEBHOOK_SECRET: ${AUDIT_WEBHOOK_SECRET:-}
+      AUDIT_GITHUB_TOKEN: ${AUDIT_GITHUB_TOKEN:-}
       AUDIT_LOG_LEVEL: ${AUDIT_LOG_LEVEL:-INFO}
       AUDIT_WORKER_POLL_INTERVAL_SECONDS: ${AUDIT_WORKER_POLL_INTERVAL_SECONDS:-2}
     volumes:

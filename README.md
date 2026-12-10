@@ -8,7 +8,8 @@ appears.
 
 ## Current slice
 
-This is the plumbing slice, before any LLM work:
+The queue and worker are working, and the security dimension has its first real
+implementation:
 
 - FastAPI API that accepts and enqueues audit runs.
 - SQLite persistence with a durable queue in `audit_runs`.
@@ -19,10 +20,16 @@ This is the plumbing slice, before any LLM work:
   model, even though the traceability dashboard comes later.
 - Idempotency by `repo_full_name + commit_sha`.
 - Optional HMAC signature on the trigger endpoint.
-- Stub pipeline that walks the real stages without calling an LLM.
+- GitHub snapshot ingestion at the exact commit SHA, with download/uncompressed
+  size limits, member limits, and safe tar extraction.
+- Repository inventory with vendor/binary/large-file exclusions and a file cap.
+- Deterministic secret scanner (AWS, GitHub, Google, Slack, Stripe, private keys,
+  generic credentials) with masked evidence.
+- Findings persisted in `findings`, deduplicated by fingerprint, and exposed
+  through the API.
 
-Not implemented yet: repository download, security/quality/testing agents,
-GitHub Action, Telegram bot, findings persistence. Those are the next slices.
+Not implemented yet: LLM agents, quality/testing dimensions, GitHub Action,
+Telegram bot, cost dashboard. Those are the next slices.
 
 ## Architecture
 
@@ -31,9 +38,12 @@ GitHub Action
   → POST /api/v1/runs (HMAC)
   → API creates audit_run(status="queued") and returns 202
   → worker claims the run
-  → worker executes the audit pipeline
-  → worker stores events/results and marks the run completed
-  → (next slice) Telegram notification + conversation
+  → fetches the repository snapshot at the exact SHA
+  → builds a bounded inventory
+  → runs the deterministic security scan
+  → validates, deduplicates, and stores findings
+  → marks the run completed
+  → (next slices) LLM agents, Telegram notification, conversation
 ```
 
 The API never runs a long audit inside the request. It only validates and
@@ -57,17 +67,22 @@ uv run python -m audit_agent.worker
 The database is created automatically at `./data/audit.db`. Copy
 `.env.example` to `.env` only if you need to change defaults.
 
-### Create a run
+### Create a real scan
+
+The backend downloads public repositories without credentials:
 
 ```bash
 curl -s -X POST http://localhost:8000/api/v1/runs \
   -H 'Content-Type: application/json' \
   -d '{
-    "repo_full_name": "acme/demo",
-    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+    "repo_full_name": "octocat/Hello-World",
+    "commit_sha": "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d",
     "ref": "refs/heads/agent-audit"
   }'
 ```
+
+For private repositories set `AUDIT_GITHUB_TOKEN` to a read-only token before
+starting the API and worker.
 
 The response is `202 Accepted` with the run id. Repeating the same
 `repo_full_name + commit_sha` returns `200 OK` with the existing run.
@@ -77,8 +92,30 @@ The response is `202 Accepted` with the run id. Repeating the same
 ```bash
 curl -s http://localhost:8000/api/v1/runs/<run_id>
 curl -s http://localhost:8000/api/v1/runs/<run_id>/events
+curl -s http://localhost:8000/api/v1/runs/<run_id>/findings
 curl -s http://localhost:8000/api/v1/runs
 ```
+
+The findings endpoint accepts `?severity=critical` and `?dimension=security`.
+
+### Local security demo (no GitHub, no LLM key)
+
+The demo command generates a temporary fixture with fake credentials, runs the
+same pipeline and scanners directly, prints the findings, and deletes the
+fixture. No secret-like files are committed:
+
+```bash
+uv run python -m audit_agent.demo
+```
+
+Expected summary:
+
+```text
+Security scan completed: 4 files scanned, 4 finding(s)
+(critical: 1, high: 1, medium: 2).
+```
+
+The evidence is always masked before it is stored or printed.
 
 ### HMAC
 
@@ -107,8 +144,10 @@ is intentionally small so it can be migrated to Postgres for production.
 uv run pytest
 ```
 
-The tests cover the API contract, idempotency, HMAC enforcement, event
-recording, worker claim, stale-run recovery, and retry behavior.
+The 20 tests cover the API contract, idempotency, HMAC enforcement, event
+recording, worker claim, stale-run recovery, retry behavior, snapshot
+extraction (including path traversal), inventory limits, secret detection,
+secret masking, finding persistence, deduplication, and the findings API.
 
 ## Design decisions
 
@@ -121,10 +160,18 @@ recording, worker claim, stale-run recovery, and retry behavior.
   API contract.
 - **Idempotency by commit.** A re-run of the same commit returns the existing
   run instead of duplicating work.
-- **Events from day one.** Traceability UI is deferred, but the data needed for
-  it (stages, attempts, errors, tokens, cost) is recorded now.
+- **Snapshot safety.** Tarballs are size-limited, path traversal is rejected,
+  symlinks are skipped, and extraction uses Python's safe `data` filter.
+- **Secrets never leave the scanner.** Evidence is masked before storage and
+  before any future LLM call; the raw value is only used in memory to detect
+  the finding.
+- **Deterministic baseline, then LLM.** The secret scanner gives high-signal,
+  reproducible findings. The LLM security agent will add logic and context
+  findings on top, not replace this baseline.
+- **Traceability data from day one.** The UI is deferred, but stages, attempts,
+  errors, tokens, and cost are recorded now.
 
 ## Next step
 
-Add repository snapshot ingestion and the first real specialist agent
-(security), keeping the same queue, state machine, and event contract.
+Add the LLM security agent (needs a model provider key), then the quality and
+testing dimensions, then the GitHub Action and Telegram conversation.
