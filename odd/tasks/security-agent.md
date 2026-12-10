@@ -1,0 +1,46 @@
+# SecurityAgent (first real agent)
+
+Objective: implement the security dimension's first LLM agent with PydanticAI over `gpt-6-luna`, read-only repository tools, structured output and evidence validation, wired into the existing audit pipeline. Branch `feature/security-agent`. Delivery: work-unit commits on the feature branch. Test runner: `uv run pytest`.
+
+## Specs
+
+S1. The agent uses PydanticAI and the OpenAI Responses API with `gpt-6-luna` (`AUDIT_LLM_MODEL`, default `gpt-6-luna`). Chat Completions cannot be used: `gpt-6-luna` rejects function tools while reasoning is enabled on `/v1/chat/completions`.
+
+S2. Read-only tools only, named exactly `list_files`, `read_file`, `search_code`. No write, execute, shell or network tool. File access is restricted to the snapshot inventory: path traversal, excluded directories and files outside the inventory are rejected. Tool outputs are bounded in lines, characters, files scanned and results.
+
+S3. Structured output is a Pydantic model `SecurityReview` (`summary` + `findings[]`). Each finding carries severity, title, file path, line range, evidence snippet, root cause, impact, remediation and confidence. Output uses native JSON-schema structured output, not free text.
+
+S4. Evidence validation is deterministic against the snapshot: path must exist in the inventory, line range must be in bounds, and the evidence snippet must match the cited lines (with a small tolerance). Invalid findings get one bounded correction round that lists each reason and the actual cited lines. Findings still invalid after the correction round are dropped and reported.
+
+S5. Validated findings are persisted as `security` findings through the existing `FindingService` (redaction, fingerprint dedupe, `evidence_verified=True`). The deterministic secret scan keeps running and its findings are preserved.
+
+S6. Model usage is charged to the run: `prompt_tokens`, `completion_tokens` and `cost_usd` from PydanticAI's usage (genai-prices knows `gpt-6-luna`) are added to the run outcome and exposed by the existing API.
+
+S7. Failure isolation: without an API key the agent is skipped with an event and the run completes. If the agent is configured and fails, baseline findings are preserved, the error is recorded, and the run finishes `partial`.
+
+S8. Cost is bounded per run: request limit, tool-call limit, output-token limit and request timeout are configurable with conservative defaults.
+
+S9. Prompt-injection posture: the `security` skill pack is the system prompt, repository content is declared untrusted data in both the system prompt and the run prompt, and tool results are never interpreted as instructions by code.
+
+S10. Tests: tools, evidence validator, mapping, agent orchestration with a deterministic `FunctionModel` (no network), and `AuditService` integration with a fake reviewer (success and failure). A live smoke test against `gpt-6-luna` runs only when explicitly enabled by env var.
+
+Non-goals: Quality/Testing agents, notification channel, dashboard, GitHub Action, replacing the deterministic scanner.
+
+## Tasks
+
+| ID | Spec | Route | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| T1 | S1, S8 | inline | pending | dependency + config + env example |
+| T2 | S2, S3, S4 | inline | pending | tools, schema, validator + RED/GREEN |
+| T3 | S1, S3, S4, S6, S9 | inline | pending | SecurityAgent + FunctionModel tests |
+| T4 | S5, S6, S7 | inline | pending | AuditService wiring, partial semantics + tests |
+| T5 | S10 | inline | pending | live smoke, README, full suite |
+
+## Log
+
+L1 (2026-12-10, user request verbatim):
+"Implementar el SecurityAgent con PydanticAI + gpt-6-luna, tools read-only (list_files, read_file, search_code), salida estructurada y validación de evidencia. Ese es el primer agente real del sistema multiagente."
+
+L2 (2026-12-10, decisions from prior context and exploration): deterministic scanner stays as the baseline; the agent extends it. Correction round is bounded to one to keep cost predictable. Agent failure yields `partial` with baseline results preserved. Model verified against the live API: `/v1/models` lists `gpt-6-luna`, the Responses endpoint accepts function tools plus native JSON-schema output while reasoning is enabled, and `genai-prices` prices it at $0.10/M input and $0.50/M output tokens.
+
+L3 (2026-12-10, evidence): `pydantic-ai-slim[openai]==2.80.0` added. Confirmed in the installed package: `OpenAIResponsesModel`, `NativeOutput`, `RunUsage`, `UsageLimits`, `FunctionModel`, and the OpenAI profile flags `supports_json_schema_output` for `gpt-6-luna`.

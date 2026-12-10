@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +28,19 @@ class Settings(BaseSettings):
     inventory_max_files: int = 2_000
     inventory_max_file_bytes: int = 200_000
     max_findings_per_scan: int = 200
+
+    # LLM agent. Empty key disables the agent and keeps the deterministic scan.
+    llm_model: str = "gpt-6-luna"
+    llm_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("OPENAI_API_KEY", "AUDIT_LLM_API_KEY"),
+    )
+    llm_base_url: str = ""
+    llm_reasoning_effort: str = "low"
+    llm_request_limit: int = 24
+    llm_tool_calls_limit: int = 60
+    llm_output_tokens_limit: int = 8_000
+    llm_request_timeout_seconds: float = 240.0
 
 
 @lru_cache
