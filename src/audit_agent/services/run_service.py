@@ -91,6 +91,7 @@ class RunService:
         stage: str,
         message: str,
         data: dict | None = None,
+        level: str = "info",
     ) -> None:
         run.heartbeat_at = utcnow()
         self.runs.save(run)
@@ -99,6 +100,7 @@ class RunService:
                 run_id=run.id,
                 stage=stage,
                 message=message,
+                level=level,
                 data=data,
             )
         )
