@@ -32,6 +32,20 @@ class FindingDraft:
     rule_id: str | None = None
 
 
+@dataclass(slots=True)
+class AgentReviewResult:
+    """Outcome of one LLM agent review, before persistence."""
+
+    drafts: list[FindingDraft]
+    summary: str
+    reported: int
+    rejected: int
+    corrections: int
+    prompt_tokens: int
+    completion_tokens: int
+    cost_usd: float
+
+
 def finding_fingerprint(draft: FindingDraft) -> str:
     material = "|".join(
         [

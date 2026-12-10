@@ -1,7 +1,11 @@
+import os
 from functools import lru_cache
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Keep worker/CLI output clean; the banner is informational only.
+os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 
 class Settings(BaseSettings):

@@ -4,7 +4,7 @@ from typing import Protocol
 
 from audit_agent.domain.entities import AuditRun, Finding, RunEvent
 from audit_agent.domain.enums import Dimension, Severity
-from audit_agent.domain.findings import FindingDraft
+from audit_agent.domain.findings import AgentReviewResult, FindingDraft
 from audit_agent.domain.snapshots import Inventory, Snapshot, TextReader
 
 
@@ -73,3 +73,12 @@ class SecretScanner(Protocol):
 
 class SecretRedactor(Protocol):
     def redact(self, text: str) -> str: ...
+
+
+class SecurityReviewer(Protocol):
+    def review(
+        self,
+        run: AuditRun,
+        inventory: Inventory,
+        reader: TextReader,
+    ) -> AgentReviewResult: ...
