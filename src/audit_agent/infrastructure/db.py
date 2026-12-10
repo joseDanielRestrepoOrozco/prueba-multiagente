@@ -4,7 +4,7 @@ from pathlib import Path
 from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine
 
-from audit_agent.config import settings
+from audit_agent.infrastructure.config import settings
 
 
 def _ensure_sqlite_directory(database_url: str) -> None:
@@ -41,7 +41,7 @@ if settings.database_url.startswith("sqlite"):
 
 def init_db() -> None:
     # Import models so SQLModel.metadata is populated before create_all.
-    from audit_agent import models  # noqa: F401
+    from audit_agent.infrastructure import models  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
 

@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
-from audit_agent import models  # noqa: F401 - populate SQLModel metadata
-from audit_agent.db import get_session
+from audit_agent.infrastructure import models  # noqa: F401 - populate metadata
+from audit_agent.infrastructure.db import get_session
 from audit_agent.main import app
 
 

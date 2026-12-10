@@ -3,19 +3,22 @@ import tarfile
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session, select
+from sqlmodel import Session
 
-from audit_agent.findings import save_findings
-from audit_agent.inventory import build_inventory
-from audit_agent.models import AuditRun, Finding, RunEvent, RunStatus
-from audit_agent.pipeline import SecurityScanPipeline
-from audit_agent.redaction import redact_secrets
-from audit_agent.scanners.secrets import scan_secrets
-from audit_agent.snapshot import (
+from audit_agent.composition import (
+    build_demo_services,
+    build_finding_service,
+    build_run_service,
+)
+from audit_agent.domain.enums import RunStatus
+from audit_agent.infrastructure.github import (
     LocalSnapshotFetcher,
     SnapshotError,
     extract_tarball,
 )
+from audit_agent.infrastructure.inventory import FileTextReader, build_inventory
+from audit_agent.infrastructure.redaction import redact_secrets
+from audit_agent.infrastructure.scanners.secrets import scan_secrets
 
 AWS_EXAMPLE_KEY = "AKIA" + "IOSFODNN7EXAMPLE"
 GENERIC_PASSWORD = "SuperSecret12345"
@@ -61,8 +64,9 @@ def test_inventory_skips_vendor_and_binary_files(tmp_path) -> None:
 def test_secret_scanner_finds_and_redacts(tmp_path) -> None:
     _write_repo(tmp_path)
     inventory = build_inventory(tmp_path)
+    reader = FileTextReader(tmp_path, max_file_bytes=200_000)
 
-    drafts = scan_secrets(inventory)
+    drafts = scan_secrets(inventory, reader)
     rules = {draft.rule_id for draft in drafts}
 
     assert "aws_access_key" in rules
@@ -84,24 +88,29 @@ def test_redact_secrets_removes_provider_tokens() -> None:
     assert "[REDACTED:github_token]" in redacted
 
 
-def test_save_findings_persists_and_deduplicates(session: Session, tmp_path) -> None:
+def test_save_findings_persists_and_deduplicates(
+    session: Session,
+    tmp_path,
+) -> None:
     _write_repo(tmp_path)
     inventory = build_inventory(tmp_path)
-    drafts = scan_secrets(inventory)
+    reader = FileTextReader(tmp_path, max_file_bytes=200_000)
+    drafts = scan_secrets(inventory, reader)
 
-    run = AuditRun(repo_full_name="acme/demo", commit_sha="a" * 40)
-    session.add(run)
-    session.commit()
-    session.refresh(run)
+    run_service = build_run_service(session)
+    run, _ = run_service.create_or_get(
+        "acme/demo",
+        "a" * 40,
+        "refs/heads/agent-audit",
+    )
+    finding_service = build_finding_service(session)
 
-    saved = save_findings(session, run, drafts, inventory)
-    findings = session.exec(select(Finding).where(Finding.run_id == run.id)).all()
+    saved = finding_service.save_validated(run.id, drafts, reader)
+    findings = finding_service.list_by_run(run.id)
 
-    assert saved == len(drafts)
-    assert len(findings) == saved
-    assert run.findings_count == saved
-
-    assert save_findings(session, run, drafts, inventory) == 0
+    assert len(saved) == len(drafts)
+    assert len(findings) == len(saved)
+    assert finding_service.save_validated(run.id, drafts, reader) == []
 
 
 def test_security_pipeline_completes_and_persists(
@@ -109,21 +118,28 @@ def test_security_pipeline_completes_and_persists(
     tmp_path,
 ) -> None:
     _write_repo(tmp_path)
-    run = AuditRun(repo_full_name="acme/demo", commit_sha="b" * 40)
-    session.add(run)
-    session.commit()
-    session.refresh(run)
+    run_service, audit_service, finding_service = build_demo_services(
+        session,
+        LocalSnapshotFetcher(tmp_path),
+    )
+    run, _ = run_service.create_or_get(
+        "acme/demo",
+        "b" * 40,
+        "refs/heads/agent-audit",
+    )
 
-    pipeline = SecurityScanPipeline(fetcher=LocalSnapshotFetcher(tmp_path))
-    outcome = pipeline.execute(run, session)
+    outcome = audit_service.execute(run)
 
     assert outcome.status == RunStatus.completed
     assert outcome.findings_count >= 3
 
-    findings = session.exec(select(Finding).where(Finding.run_id == run.id)).all()
+    findings = finding_service.list_by_run(run.id)
     assert len(findings) == outcome.findings_count
 
-    events = session.exec(select(RunEvent).where(RunEvent.run_id == run.id)).all()
+    reloaded = run_service.get(run.id)
+    assert reloaded.findings_count == outcome.findings_count
+
+    events = run_service.list_events(run.id, 200)
     stages = {event.stage for event in events}
     assert {
         "fetch_snapshot",
@@ -134,18 +150,47 @@ def test_security_pipeline_completes_and_persists(
     } <= stages
 
 
+class FailingFetcher:
+    def fetch(self, repo_full_name: str, commit_sha: str):  # noqa: ANN201
+        raise SnapshotError("boom")
+
+
+def test_audit_service_requeues_on_failure(session: Session) -> None:
+    run_service, audit_service, _ = build_demo_services(
+        session,
+        FailingFetcher(),  # type: ignore[arg-type]
+    )
+    run, _ = run_service.create_or_get(
+        "acme/demo",
+        "d" * 40,
+        "refs/heads/agent-audit",
+    )
+
+    outcome = audit_service.execute(run)
+
+    assert outcome.status == RunStatus.queued
+    reloaded = run_service.get(run.id)
+    assert reloaded.status == RunStatus.queued
+    assert reloaded.last_error is not None
+    assert "boom" in reloaded.last_error
+
+
 def test_findings_api_lists_and_filters(
     client: TestClient,
     session: Session,
     tmp_path,
 ) -> None:
     _write_repo(tmp_path)
-    run = AuditRun(repo_full_name="acme/demo", commit_sha="c" * 40)
-    session.add(run)
-    session.commit()
-    session.refresh(run)
-
-    SecurityScanPipeline(fetcher=LocalSnapshotFetcher(tmp_path)).execute(run, session)
+    run_service, audit_service, _ = build_demo_services(
+        session,
+        LocalSnapshotFetcher(tmp_path),
+    )
+    run, _ = run_service.create_or_get(
+        "acme/demo",
+        "c" * 40,
+        "refs/heads/agent-audit",
+    )
+    audit_service.execute(run)
 
     response = client.get(f"/api/v1/runs/{run.id}/findings")
     assert response.status_code == 200

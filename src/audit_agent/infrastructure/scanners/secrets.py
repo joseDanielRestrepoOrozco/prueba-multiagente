@@ -1,7 +1,11 @@
-from audit_agent.findings import FindingDraft
-from audit_agent.inventory import Inventory
-from audit_agent.models import Dimension
-from audit_agent.redaction import SECRET_PATTERNS, SecretPattern, redact_secrets
+from audit_agent.domain.enums import Dimension
+from audit_agent.domain.findings import FindingDraft
+from audit_agent.domain.snapshots import Inventory, TextReader
+from audit_agent.infrastructure.redaction import (
+    SECRET_PATTERNS,
+    SecretPattern,
+    redact_secrets,
+)
 
 PLACEHOLDER_VALUES = {
     "password",
@@ -94,6 +98,7 @@ def _draft_for_match(
 
 def scan_secrets(
     inventory: Inventory,
+    reader: TextReader,
     *,
     limit: int = 200,
 ) -> list[FindingDraft]:
@@ -108,7 +113,7 @@ def scan_secrets(
 
     for snapshot_file in inventory.files:
         lowered_path = snapshot_file.path.lower()
-        text = inventory.read_text(snapshot_file.path)
+        text = reader.read_text(snapshot_file.path)
         if text is None:
             continue
 
@@ -148,3 +153,14 @@ def scan_secrets(
                     return drafts
 
     return drafts
+
+
+class SecretScannerAdapter:
+    def scan(
+        self,
+        inventory: Inventory,
+        reader: TextReader,
+        *,
+        limit: int,
+    ) -> list[FindingDraft]:
+        return scan_secrets(inventory, reader, limit=limit)

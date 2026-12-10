@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
 
-from audit_agent.models import Severity
+from audit_agent.domain.enums import Severity
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,3 +144,8 @@ def redact_secrets(text: str) -> str:
             text,
         )
     return text
+
+
+class SecretRedactorAdapter:
+    def redact(self, text: str) -> str:
+        return redact_secrets(text)

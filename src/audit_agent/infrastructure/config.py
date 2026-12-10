@@ -17,7 +17,6 @@ class Settings(BaseSettings):
     worker_heartbeat_interval_seconds: int = 30
     run_stale_after_seconds: int = 900
     default_max_attempts: int = 3
-    stub_stage_delay_seconds: float = 0.05
     log_level: str = "INFO"
 
     github_token: str = ""

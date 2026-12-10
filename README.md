@@ -47,7 +47,41 @@ GitHub Action
 ```
 
 The API never runs a long audit inside the request. It only validates and
-enqueues. The worker owns the state machine, retries, and heartbeat.
+enqueues. The worker loop delegates to `RunService` (claim, retry, state
+transitions) and `AuditService` (audit stages).
+
+## Project layout
+
+```text
+src/audit_agent/
+├── api/             HTTP edge: routes, controllers, schemas, presenters
+├── services/        use cases and ports (RunService, FindingService, AuditService)
+├── domain/          entities, enums, finding rules, errors
+├── infrastructure/  SQLModel models, repositories, GitHub, inventory, scanners
+├── composition.py   wiring of concrete adapters into services
+├── worker.py        queue loop (interface adapter)
+└── main.py          FastAPI entrypoint
+```
+
+Dependency direction:
+
+```text
+api → services → domain
+repositories/infrastructure → ports (implemented)
+composition → everything (wiring)
+```
+
+Rules:
+
+- `api/routes.py` only declares HTTP routes, status codes, and dependencies.
+- `api/controllers.py` handles request/response concerns, HMAC, validation, and
+  calls services.
+- `services/` contains use cases and does not import FastAPI, SQLModel, or HTTP
+  clients.
+- `repositories/` translates between SQLModel models and domain entities.
+- `domain/` has no framework or database imports.
+- `infrastructure/` holds adapters: config, database, GitHub, filesystem,
+  redaction, and scanners.
 
 ## Quickstart
 
@@ -144,16 +178,20 @@ is intentionally small so it can be migrated to Postgres for production.
 uv run pytest
 ```
 
-The 20 tests cover the API contract, idempotency, HMAC enforcement, event
-recording, worker claim, stale-run recovery, retry behavior, snapshot
-extraction (including path traversal), inventory limits, secret detection,
-secret masking, finding persistence, deduplication, and the findings API.
+The 22 tests cover the API contract, idempotency, HMAC enforcement, event
+recording, service-level claim/stale/retry behavior, snapshot extraction
+(including path traversal), inventory limits, secret detection, secret masking,
+finding persistence, deduplication, audit failure/requeue, and the findings API.
 
 ## Design decisions
 
 - **API enqueues, worker executes.** GitHub runners are ephemeral; the audit
   needs durable state, retries, and a conversation service that outlives the
   run.
+- **Layered boundaries.** Routes only speak HTTP, controllers orchestrate the
+  request, services hold use cases, repositories own SQLModel, and the domain
+  stays framework-free. `composition.py` is the only place that knows concrete
+  adapters.
 - **DB-backed queue.** No Redis or Celery in the MVP. A status column plus an
   atomic `UPDATE ... WHERE status = 'queued'` is enough for one worker and
   keeps the deployment small. Postgres can replace SQLite without changing the

@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from audit_agent.models import Dimension, RunStatus, Severity
+from audit_agent.domain.enums import Dimension, RunStatus, Severity
 
 
 class RunCreate(BaseModel):

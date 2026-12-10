@@ -1,44 +1,13 @@
-from datetime import UTC, datetime
-from enum import StrEnum
-from uuid import uuid4
+from datetime import datetime
 
 from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
 
-
-def utcnow() -> datetime:
-    """Return a timezone-aware UTC timestamp.
-
-    SQLModel 0.0.50+ uses a UTC-aware datetime type by default and rejects
-    naive values on bind.
-    """
-
-    return datetime.now(UTC)
+from audit_agent.domain.enums import Dimension, RunStatus, Severity
+from audit_agent.domain.time import utcnow
 
 
-class RunStatus(StrEnum):
-    queued = "queued"
-    running = "running"
-    completed = "completed"
-    failed = "failed"
-    partial = "partial"
-
-
-class Severity(StrEnum):
-    critical = "critical"
-    high = "high"
-    medium = "medium"
-    low = "low"
-    info = "info"
-
-
-class Dimension(StrEnum):
-    security = "security"
-    quality = "quality"
-    testing = "testing"
-
-
-class AuditRun(SQLModel, table=True):
+class AuditRunModel(SQLModel, table=True):
     __tablename__ = "audit_runs"
     __table_args__ = (
         UniqueConstraint(
@@ -48,7 +17,7 @@ class AuditRun(SQLModel, table=True):
         ),
     )
 
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    id: str = Field(primary_key=True)
     repo_full_name: str = Field(index=True)
     commit_sha: str = Field(index=True)
     ref: str = "refs/heads/agent-audit"
@@ -74,7 +43,7 @@ class AuditRun(SQLModel, table=True):
     cost_usd: float = 0.0
 
 
-class RunEvent(SQLModel, table=True):
+class RunEventModel(SQLModel, table=True):
     __tablename__ = "run_events"
 
     id: int | None = Field(default=None, primary_key=True)
@@ -86,7 +55,7 @@ class RunEvent(SQLModel, table=True):
     data_json: str | None = None
 
 
-class Finding(SQLModel, table=True):
+class FindingModel(SQLModel, table=True):
     __tablename__ = "findings"
     __table_args__ = (
         UniqueConstraint(
@@ -96,7 +65,7 @@ class Finding(SQLModel, table=True):
         ),
     )
 
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    id: str = Field(primary_key=True)
     run_id: str = Field(foreign_key="audit_runs.id", index=True)
     dimension: Dimension = Field(index=True)
     severity: Severity = Field(index=True)

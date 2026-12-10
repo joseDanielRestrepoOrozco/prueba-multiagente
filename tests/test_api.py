@@ -5,8 +5,8 @@ import json
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from audit_agent.config import settings
-from audit_agent.models import AuditRun
+from audit_agent.infrastructure.config import settings
+from audit_agent.infrastructure.models import AuditRunModel
 
 
 def _payload(sha: str = "a" * 40, repo: str = "acme/demo") -> dict[str, str]:
@@ -38,7 +38,7 @@ def test_create_run_is_idempotent(
     assert second.status_code == 200
     assert second.json()["id"] == first.json()["id"]
 
-    runs = session.exec(select(AuditRun)).all()
+    runs = session.exec(select(AuditRunModel)).all()
     assert len(runs) == 1
 
 

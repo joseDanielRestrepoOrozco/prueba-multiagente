@@ -1,7 +1,7 @@
 """Run the security slice against a local directory.
 
-This is a development convenience: it uses the same pipeline and scanners as
-the worker, but skips GitHub and the queue.
+This is a development convenience: it uses the same services, scanners, and
+repositories as the worker, but skips GitHub and the queue.
 
 With no argument it generates a temporary fixture with fake credentials, scans
 it, prints the findings, and removes it. No secret-like files are committed.
@@ -15,13 +15,11 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from sqlmodel import Session, select
+from sqlmodel import Session
 
-from audit_agent.db import engine, init_db
-from audit_agent.findings import SEVERITY_RANK
-from audit_agent.models import AuditRun, Finding
-from audit_agent.pipeline import SecurityScanPipeline
-from audit_agent.snapshot import LocalSnapshotFetcher
+from audit_agent.composition import build_demo_services
+from audit_agent.infrastructure.db import engine, init_db
+from audit_agent.infrastructure.github import LocalSnapshotFetcher
 
 
 def _write_fake_fixture(root: Path) -> None:
@@ -63,27 +61,17 @@ def main() -> None:
         init_db()
 
         with Session(engine) as session:
-            run = AuditRun(
-                repo_full_name="local/demo",
-                commit_sha=uuid4().hex,
-                ref="local",
+            run_service, audit_service, finding_service = build_demo_services(
+                session,
+                LocalSnapshotFetcher(target),
             )
-            session.add(run)
-            session.commit()
-            session.refresh(run)
-
-            outcome = SecurityScanPipeline(
-                fetcher=LocalSnapshotFetcher(target),
-            ).execute(run, session)
-
-            findings = session.exec(select(Finding).where(Finding.run_id == run.id)).all()
-            findings.sort(
-                key=lambda finding: (
-                    SEVERITY_RANK[finding.severity],
-                    finding.file_path,
-                    finding.line_start,
-                )
+            run, _ = run_service.create_or_get(
+                "local/demo",
+                uuid4().hex,
+                "local",
             )
+            outcome = audit_service.execute(run)
+            findings = finding_service.list_by_run(run.id)
 
             print(outcome.summary)
             print()

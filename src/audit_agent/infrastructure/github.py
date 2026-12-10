@@ -1,32 +1,12 @@
 import tarfile
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 import httpx
 
-from audit_agent.config import settings
-
-
-class SnapshotError(RuntimeError):
-    """Raised when a repository snapshot cannot be fetched or extracted safely."""
-
-
-@dataclass(slots=True)
-class Snapshot:
-    root: Path
-    repo_full_name: str
-    commit_sha: str
-    tempdir: tempfile.TemporaryDirectory | None = None
-
-    def cleanup(self) -> None:
-        if self.tempdir is not None:
-            self.tempdir.cleanup()
-
-
-class SnapshotFetcher(Protocol):
-    def fetch(self, repo_full_name: str, commit_sha: str) -> Snapshot: ...
+from audit_agent.domain.errors import SnapshotError
+from audit_agent.domain.snapshots import Snapshot
+from audit_agent.infrastructure.config import settings
 
 
 def extract_tarball(archive_path: Path, destination: Path) -> None:
@@ -144,7 +124,7 @@ class GitHubSnapshotFetcher:
                 root=root,
                 repo_full_name=repo_full_name,
                 commit_sha=commit_sha,
-                tempdir=tempdir,
+                _cleanup=tempdir.cleanup,
             )
         except SnapshotError:
             tempdir.cleanup()
@@ -170,5 +150,5 @@ class LocalSnapshotFetcher:
         )
 
 
-def build_fetcher() -> SnapshotFetcher:
+def build_fetcher() -> GitHubSnapshotFetcher:
     return GitHubSnapshotFetcher(token=settings.github_token or None)
