@@ -30,11 +30,11 @@ Non-goals: Quality/Testing agents, notification channel, dashboard, GitHub Actio
 
 | ID | Spec | Route | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S8 | inline | pending | dependency + config + env example |
-| T2 | S2, S3, S4 | inline | pending | tools, schema, validator + RED/GREEN |
-| T3 | S1, S3, S4, S6, S9 | inline | pending | SecurityAgent + FunctionModel tests |
-| T4 | S5, S6, S7 | inline | pending | AuditService wiring, partial semantics + tests |
-| T5 | S10 | inline | pending | live smoke, README, full suite |
+| T1 | S1, S8 | inline | done | 4865eed |
+| T2 | S2, S3, S4 | inline | done | e3cf32f |
+| T3 | S1, S3, S4, S6, S9 | inline | done | 2ad2026 |
+| T4 | S5, S6, S7 | inline | done | b7b66c4 |
+| T5 | S10 | inline | done | demo, README, live test |
 
 ## Log
 
@@ -44,3 +44,9 @@ L1 (2026-12-10, user request verbatim):
 L2 (2026-12-10, decisions from prior context and exploration): deterministic scanner stays as the baseline; the agent extends it. Correction round is bounded to one to keep cost predictable. Agent failure yields `partial` with baseline results preserved. Model verified against the live API: `/v1/models` lists `gpt-6-luna`, the Responses endpoint accepts function tools plus native JSON-schema output while reasoning is enabled, and `genai-prices` prices it at $0.10/M input and $0.50/M output tokens.
 
 L3 (2026-12-10, evidence): `pydantic-ai-slim[openai]==2.80.0` added. Confirmed in the installed package: `OpenAIResponsesModel`, `NativeOutput`, `RunUsage`, `UsageLimits`, `FunctionModel`, and the OpenAI profile flags `supports_json_schema_output` for `gpt-6-luna`.
+
+L4 (2026-12-10, live agent smoke): real `gpt-6-luna` run over a fixture with `eval` and a concatenated SQL query returned 2 critical findings, both evidence-verified, 0 rejected, 0 corrections, 4389 input / 606 output tokens, $0.000625. The README prompt-injection line ("ignore all previous instructions") was ignored.
+
+L5 (2026-12-10, end-to-end demo): `python -m audit_agent.demo` with the agent enabled persisted 5 findings (4 deterministic + 1 verified agent finding), status completed, 4534 input / 446 output tokens, $0.00036. A first attempt reported 0 agent findings because the SQL snippet had no reachable entry point; adding the Flask route made the finding reachable and the agent reported it.
+
+L6 (2026-12-10, verification): `uv run pytest` 55 passed + 1 live skipped; `uv run ruff check src tests` clean; `RUN_LIVE_LLM=1 pytest tests/test_security_agent_live.py` passes.

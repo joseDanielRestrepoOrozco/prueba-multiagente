@@ -1,13 +1,16 @@
 """Run the security slice against a local directory.
 
 This is a development convenience: it uses the same services, scanners, and
-repositories as the worker, but skips GitHub and the queue.
+repositories as the worker, but skips GitHub and the queue. When an OpenAI API
+key is configured, the PydanticAI security agent runs too; pass `--no-agent` to
+run only the deterministic scanner.
 
-With no argument it generates a temporary fixture with fake credentials, scans
-it, prints the findings, and removes it. No secret-like files are committed.
+With no path it generates a temporary fixture with fake credentials and a
+vulnerable endpoint, scans it, prints the findings, and removes it. No
+secret-like files are committed.
 
 Usage:
-    uv run python -m audit_agent.demo [path]
+    uv run python -m audit_agent.demo [path] [--no-agent]
 """
 
 import sys
@@ -17,7 +20,7 @@ from uuid import uuid4
 
 from sqlmodel import Session
 
-from audit_agent.composition import build_demo_services
+from audit_agent.composition import build_demo_services, build_security_agent
 from audit_agent.infrastructure.db import engine, init_db
 from audit_agent.infrastructure.github import LocalSnapshotFetcher
 
@@ -27,9 +30,20 @@ def _write_fake_fixture(root: Path) -> None:
     fake_github_token = "ghp_" + "a" * 36
 
     (root / "app.py").write_text(
-        "# Fake credentials for scanner demonstration.\n"
+        "# Fake credentials and a vulnerable endpoint for the local demo.\n"
+        "import sqlite3\n\n"
+        "from flask import Flask, request\n\n"
         f'AWS_ACCESS_KEY_ID = "{fake_aws_key}"\n'
-        'password = "SuperSecret12345"\n',
+        'password = "SuperSecret12345"\n\n'
+        "app = Flask(__name__)\n\n\n"
+        '@app.route("/user")\n'
+        "def find_user():\n"
+        '    username = request.args.get("username", "")\n'
+        '    conn = sqlite3.connect("app.db")\n'
+        "    cursor = conn.cursor()\n"
+        "    # Vulnerable to SQL injection.\n"
+        '    cursor.execute("SELECT * FROM users WHERE name = \'" + username + "\'")\n'
+        "    return str(cursor.fetchall())\n",
         encoding="utf-8",
     )
     (root / "credentials.env").write_text(
@@ -41,15 +55,18 @@ def _write_fake_fixture(root: Path) -> None:
         encoding="utf-8",
     )
     (root / "README.md").write_text(
-        "# Fake vulnerable repository\n\nGenerated at runtime for the local scanner demo.\n",
+        "# Fake vulnerable repository\n\nGenerated at runtime for the local demo.\n",
         encoding="utf-8",
     )
 
 
 def main() -> None:
+    args = [argument for argument in sys.argv[1:] if argument != "--no-agent"]
+    use_agent = "--no-agent" not in sys.argv[1:]
+
     tempdir: tempfile.TemporaryDirectory | None = None
-    if len(sys.argv) > 1:
-        target = Path(sys.argv[1])
+    if args:
+        target = Path(args[0])
         if not target.is_dir():
             raise SystemExit(f"Directory not found: {target}")
     else:
@@ -64,6 +81,7 @@ def main() -> None:
             run_service, audit_service, finding_service = build_demo_services(
                 session,
                 LocalSnapshotFetcher(target),
+                security_agent=build_security_agent() if use_agent else None,
             )
             run, _ = run_service.create_or_get(
                 "local/demo",
@@ -74,6 +92,11 @@ def main() -> None:
             findings = finding_service.list_by_run(run.id)
 
             print(outcome.summary)
+            print(
+                f"Status: {outcome.status.value} | findings: {outcome.findings_count} | "
+                f"tokens: {outcome.prompt_tokens} in / {outcome.completion_tokens} out | "
+                f"cost: ${outcome.cost_usd:.6f}"
+            )
             print()
             for finding in findings:
                 print(f"[{finding.severity.value.upper()}] {finding.title}")

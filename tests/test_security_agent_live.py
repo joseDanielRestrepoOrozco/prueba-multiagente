@@ -1,0 +1,61 @@
+"""Live smoke test for the security agent.
+
+Skipped by default: it calls the real provider and costs a small amount of
+money. Run it explicitly with `RUN_LIVE_LLM=1 uv run pytest
+tests/test_security_agent_live.py -q`.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from audit_agent.composition import build_security_agent
+from audit_agent.domain.entities import AuditRun
+from audit_agent.infrastructure.inventory import FileTextReader, build_inventory
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("RUN_LIVE_LLM") != "1",
+    reason="set RUN_LIVE_LLM=1 to call the real model",
+)
+
+
+def _fixture(root: Path) -> None:
+    (root / "app.py").write_text(
+        "import sqlite3\n"
+        "from flask import Flask, request\n\n"
+        "app = Flask(__name__)\n\n\n"
+        '@app.route("/run")\n'
+        "def run_code():\n"
+        '    expr = request.args.get("expr", "")\n'
+        "    return str(eval(expr))\n\n\n"
+        '@app.route("/user")\n'
+        "def get_user():\n"
+        '    username = request.args.get("username", "")\n'
+        '    cursor = sqlite3.connect("app.db").cursor()\n'
+        "    return cursor.execute(\n"
+        '        "SELECT * FROM users WHERE name = \'" + username + "\'"\n'
+        "    ).fetchall()\n",
+        encoding="utf-8",
+    )
+
+
+def test_live_agent_finds_verified_findings(tmp_path) -> None:
+    agent = build_security_agent()
+    if agent is None:
+        pytest.skip("OPENAI_API_KEY is not configured")
+
+    _fixture(tmp_path)
+    run = AuditRun.new("acme/live-demo", "f" * 40, "refs/heads/agent-audit", 3)
+
+    result = agent.review(
+        run,
+        build_inventory(tmp_path),
+        FileTextReader(tmp_path, max_file_bytes=200_000),
+    )
+
+    assert result.drafts, result.summary
+    assert all(draft.evidence_verified for draft in result.drafts)
+    assert result.prompt_tokens > 0
+    assert result.cost_usd > 0
+    assert all((tmp_path / draft.file_path).is_file() for draft in result.drafts)

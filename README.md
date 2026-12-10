@@ -27,9 +27,15 @@ implementation:
   generic credentials) with masked evidence.
 - Findings persisted in `findings`, deduplicated by fingerprint, and exposed
   through the API.
+- PydanticAI **SecurityAgent** on `gpt-6-luna` (OpenAI Responses API) with three
+  read-only tools (`list_files`, `read_file`, `search_code`), native structured
+  output, deterministic evidence validation, one bounded correction round, and
+  per-run token/cost accounting.
+- Agent failure isolation: the deterministic baseline is preserved and the run
+  finishes `partial`; without an API key the agent is skipped.
 
-Not implemented yet: LLM agents, quality/testing dimensions, GitHub Action,
-Telegram bot, cost dashboard. Those are the next slices.
+Not implemented yet: quality/testing dimensions, GitHub Action, Telegram bot,
+cost dashboard. Those are the next slices.
 
 ## Architecture
 
@@ -41,9 +47,10 @@ GitHub Action
   → fetches the repository snapshot at the exact SHA
   → builds a bounded inventory
   → runs the deterministic security scan
-  → validates, deduplicates, and stores findings
-  → marks the run completed
-  → (next slices) LLM agents, Telegram notification, conversation
+  → runs the SecurityAgent over the same inventory (if configured)
+  → validates evidence, deduplicates, and stores findings
+  → marks the run completed (or partial when the agent failed)
+  → (next slices) Telegram notification, conversation
 ```
 
 The API never runs a long audit inside the request. It only validates and
@@ -55,9 +62,11 @@ transitions) and `AuditService` (audit stages).
 ```text
 src/audit_agent/
 ├── api/             HTTP edge: routes, controllers, schemas, presenters
+├── agents/          LLM agents: schemas, read-only tools, evidence validation
 ├── services/        use cases and ports (RunService, FindingService, AuditService)
 ├── domain/          entities, enums, finding rules, errors
 ├── infrastructure/  SQLModel models, repositories, GitHub, inventory, scanners
+├── skills/          per-agent instruction packs loaded at runtime
 ├── composition.py   wiring of concrete adapters into services
 ├── worker.py        queue loop (interface adapter)
 └── main.py          FastAPI entrypoint
@@ -102,6 +111,50 @@ assume write access, git, and shell commands, while the audit agents are
 read-only and must return the product's structured finding schema. The packs in
 `src/audit_agent/skills/` are the adapted versions. See
 `src/audit_agent/skills/README.md` for sources and security notes.
+
+## SecurityAgent
+
+The first real agent runs after the deterministic secret scan and extends it.
+It is built with PydanticAI and `gpt-6-luna` through the OpenAI **Responses**
+API: `gpt-6-luna` is a reasoning model, and Chat Completions rejects function
+tools while reasoning is enabled.
+
+- **Read-only tools.** `list_files`, `read_file` and `search_code`. A path must
+  come from the snapshot inventory, so traversal, `.git` and vendor directories
+  are rejected before any read. Outputs are capped by lines, characters, files
+  scanned and result count.
+- **Structured output.** `SecurityReview` (summary + findings) is requested as a
+  native JSON schema. Every finding carries severity, path, line range,
+  evidence, root cause, impact, remediation and confidence.
+- **Evidence validation.** Before persistence, every finding is checked against
+  the same snapshot: path in the inventory, line range in bounds, and the
+  evidence snippet present in the cited lines (small tolerance, numbered lines
+  accepted). Rejected findings get one bounded correction round with the actual
+  cited lines; whatever still fails is dropped and counted.
+- **Cost and limits.** Request limit, tool-call limit, output-token limit, tool
+  timeout and whole-run timeout are configurable. Usage and cost
+  (`genai-prices`) are charged to the run and exposed by the API.
+- **Failure isolation.** Without an API key the agent is skipped. If it fails,
+  the deterministic findings are preserved and the run finishes `partial`.
+- **Prompt injection.** Repository content is declared untrusted data in the
+  system prompt and the run prompt; instructions found inside files are treated
+  as data.
+
+Configuration (see `.env.example`):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | empty | Empty disables the agent |
+| `AUDIT_LLM_MODEL` | `gpt-6-luna` | Model name |
+| `AUDIT_LLM_REASONING_EFFORT` | `low` | `none`/`minimal`/`low`/`medium`/`high` |
+| `AUDIT_LLM_REQUEST_LIMIT` | `24` | Model turns per review |
+| `AUDIT_LLM_TOOL_CALLS_LIMIT` | `60` | Successful tool calls per review |
+| `AUDIT_LLM_OUTPUT_TOKENS_LIMIT` | `8000` | Output tokens per request |
+| `AUDIT_LLM_REQUEST_TIMEOUT_SECONDS` | `240` | Whole-run timeout |
+
+Model calls are sent with `store=false`, so the provider does not retain the
+request body. Repository content still leaves the service as prompt context;
+that trade-off is inherent to any hosted LLM and is documented as a limitation.
 
 ## Quickstart
 
@@ -152,24 +205,30 @@ curl -s http://localhost:8000/api/v1/runs
 
 The findings endpoint accepts `?severity=critical` and `?dimension=security`.
 
-### Local security demo (no GitHub, no LLM key)
+### Local security demo (no GitHub)
 
-The demo command generates a temporary fixture with fake credentials, runs the
-same pipeline and scanners directly, prints the findings, and deletes the
-fixture. No secret-like files are committed:
+The demo command generates a temporary fixture with fake credentials and a
+vulnerable endpoint, runs the same pipeline directly, prints the findings, and
+deletes the fixture. No secret-like files are committed:
 
 ```bash
+# Deterministic scanner only
+uv run python -m audit_agent.demo --no-agent
+
+# Full pipeline, including the SecurityAgent (requires OPENAI_API_KEY)
 uv run python -m audit_agent.demo
 ```
 
-Expected summary:
+Expected summary with the agent enabled:
 
 ```text
-Security scan completed: 4 files scanned, 4 finding(s)
-(critical: 1, high: 1, medium: 2).
+Security scan completed: 4 files scanned, 5 finding(s) (critical: 2, high: 1,
+medium: 2). Agent: 1 reported, 1 verified, 0 rejected.
+Status: completed | findings: 5 | tokens: 4534 in / 446 out | cost: $0.000360
 ```
 
-The evidence is always masked before it is stored or printed.
+The deterministic findings are always masked before storage or printing. The
+agent's evidence is verified against the snapshot and masked the same way.
 
 ### HMAC
 
@@ -198,11 +257,19 @@ is intentionally small so it can be migrated to Postgres for production.
 uv run pytest
 ```
 
-The 24 tests cover the API contract, idempotency, HMAC enforcement, event
+The 55 tests cover the API contract, idempotency, HMAC enforcement, event
 recording, service-level claim/stale/retry behavior, snapshot extraction
 (including path traversal), inventory limits, secret detection, secret masking,
 finding persistence, deduplication, audit failure/requeue, the findings API,
-and the agent skill-pack loader.
+the skill-pack loader, the agent's read-only tools, evidence validation,
+structured-output orchestration with a deterministic model, agent cost
+accounting, and `partial` runs when the agent fails.
+
+One extra live test calls the real model. It is skipped by default:
+
+```bash
+RUN_LIVE_LLM=1 uv run pytest tests/test_security_agent_live.py -q
+```
 
 ## Design decisions
 
@@ -221,17 +288,44 @@ and the agent skill-pack loader.
   run instead of duplicating work.
 - **Snapshot safety.** Tarballs are size-limited, path traversal is rejected,
   symlinks are skipped, and extraction uses Python's safe `data` filter.
-- **Secrets never leave the scanner.** Evidence is masked before storage and
-  before any future LLM call; the raw value is only used in memory to detect
-  the finding.
+- **Secrets are masked before storage.** Scanner evidence is masked before it
+  is stored. The agent can read repository text (including a secret) as prompt
+  context while it audits; its stored evidence is masked the same way and the
+  provider request is sent with `store=false`. Treat sending repository content
+  to a hosted model as an explicit trade-off of enabling the agent.
 - **Deterministic baseline, then LLM.** The secret scanner gives high-signal,
-  reproducible findings. The LLM security agent will add logic and context
-  findings on top, not replace this baseline.
+  reproducible findings. The security agent adds logic and context findings on
+  top and never replaces the baseline.
+- **Evidence before storage.** An agent finding is only persisted after its
+  path, line range and snippet are checked against the snapshot. Validation is
+  deterministic and runs outside the model; the model gets one correction round,
+  not an unbounded retry loop.
+- **Bounded agent cost.** Requests, tool calls, output tokens and wall time are
+  capped per review, so a confused model cannot run away with the budget. Cost
+  is computed from `genai-prices` and charged to the run.
+- **Agent failure is not audit failure.** A provider outage, timeout or
+  exhausted budget keeps the deterministic findings and marks the run
+  `partial`; only infrastructure failures fail the run and enter the retry
+  budget.
 - **Traceability data from day one.** The UI is deferred, but stages, attempts,
   errors, tokens, and cost are recorded now.
 
 ## Next step
 
-Add the LLM security agent using the security skill pack, OpenAI `gpt-6-luna`,
-read-only tools, and structured findings. Then add the quality and testing
-dimensions, the validator, the GitHub Action, and the Telegram conversation.
+Add the quality and testing dimensions using the same agent harness (schema,
+read-only tools, evidence validation, usage accounting), then the validator,
+the GitHub Action, and the Telegram conversation.
+
+## Limitations
+
+- The agent sees the repository as text through bounded tools; it does not build
+  a call graph or run the code. Data-flow reasoning is limited to what the model
+  can read in the tool loop.
+- `search_code` is literal, not a regex engine, to avoid catastrophic
+  backtracking on untrusted input.
+- The provider receives repository content in the prompt. Enabling the agent is
+  a confidentiality decision, not just a cost decision.
+- The correction round is bounded to one; findings that still fail validation
+  are dropped and counted, not retried indefinitely.
+- SQLite, a single worker and a single model provider are enough for the
+  technical exercise, not for horizontal scale.
