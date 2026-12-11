@@ -1,0 +1,104 @@
+name: Agent Audit
+
+on:
+  push:
+    branches:
+      - agent-audit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-audit-${{ github.repository }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  trigger-audit:
+    name: Trigger audit run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check configuration
+        env:
+          API_URL: ${{ secrets.AUDIT_API_URL }}
+          WEBHOOK_SECRET: ${{ secrets.AUDIT_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${API_URL}" ]; then
+            echo "::error::Missing repository secret AUDIT_API_URL (for example https://audit.example.com)"
+            exit 1
+          fi
+          if [ -z "${WEBHOOK_SECRET}" ]; then
+            echo "::error::Missing repository secret AUDIT_WEBHOOK_SECRET"
+            exit 1
+          fi
+
+      - name: Send signed run request
+        id: audit
+        env:
+          API_URL: ${{ secrets.AUDIT_API_URL }}
+          WEBHOOK_SECRET: ${{ secrets.AUDIT_WEBHOOK_SECRET }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          API_URL="${API_URL%/}"
+
+          BODY=$(python3 - <<'PY'
+          import json
+          import os
+
+          print(
+              json.dumps(
+                  {
+                      "repo_full_name": os.environ["REPO"],
+                      "commit_sha": os.environ["SHA"],
+                      "ref": os.environ["REF"],
+                  },
+                  separators=(",", ":"),
+              )
+          )
+          PY
+          )
+
+          SIGNATURE=$(printf '%s' "${BODY}" | openssl dgst -sha256 -hmac "${WEBHOOK_SECRET}" | sed 's/^.* //')
+
+          HTTP_CODE=$(curl -sS --max-time 30 --retry 2 --retry-connrefused \
+            -o response.json -w '%{http_code}' \
+            -X POST "${API_URL}/api/v1/runs" \
+            -H 'Content-Type: application/json' \
+            -H "X-Audit-Signature: sha256=${SIGNATURE}" \
+            --data-binary "${BODY}")
+
+          cat response.json
+          if [ "${HTTP_CODE}" -ne 202 ] && [ "${HTTP_CODE}" -ne 200 ]; then
+            echo "::error::Audit API returned HTTP ${HTTP_CODE}"
+            exit 1
+          fi
+
+          python3 - "${HTTP_CODE}" <<'PY'
+          import json
+          import os
+          import sys
+
+          http_code = sys.argv[1]
+          with open("response.json", encoding="utf-8") as handle:
+              data = json.load(handle)
+
+          run_id = data.get("id", "")
+          run_status = data.get("status", "")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"run_id={run_id}\n")
+              output.write(f"run_status={run_status}\n")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Agent Audit\n\n")
+              summary.write(f"- Repository: `{data.get('repo_full_name', '')}`\n")
+              summary.write(f"- Commit: `{data.get('commit_sha', '')}`\n")
+              summary.write(f"- Run: `{run_id}`\n")
+              summary.write(f"- Status: `{run_status}`\n")
+              summary.write(f"- HTTP: `{http_code}`\n")
+          PY

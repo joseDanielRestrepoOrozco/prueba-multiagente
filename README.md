@@ -36,8 +36,8 @@ implementation:
   preserved and the run finishes `partial`; without an API key the agents are
   skipped.
 
-Not implemented yet: validator agent, GitHub Action, Telegram bot, cost
-dashboard. Those are the next slices.
+Not implemented yet: validator agent, Telegram bot, cost dashboard. Those are
+the next slices.
 
 ## Architecture
 
@@ -261,6 +261,51 @@ docker compose up --build
 This starts the API on port `8000` and a worker sharing the same SQLite file
 through `./data`. SQLite with WAL is enough for the demo; the repository layer
 is intentionally small so it can be migrated to Postgres for production.
+
+## GitHub Action
+
+`.github/workflows/agent-audit.yml` triggers a signed audit on every push to
+`agent-audit` (and on manual dispatch). It uses the GitHub context directly:
+`github.repository`, `github.sha` and `github.ref`.
+
+Repository secrets required:
+
+| Secret | Purpose |
+| --- | --- |
+| `AUDIT_API_URL` | Base URL of the API reachable from GitHub runners, e.g. `https://audit.example.com` (localhost is not reachable from a hosted runner) |
+| `AUDIT_WEBHOOK_SECRET` | Same value configured on the server; used to sign the request |
+
+```bash
+gh secret set AUDIT_API_URL --body "https://audit.example.com"
+gh secret set AUDIT_WEBHOOK_SECRET --body "<same-secret-as-the-server>"
+```
+
+What the job does:
+
+- fails fast if a secret is missing;
+- builds the exact JSON body and signs it with HMAC-SHA256;
+- sends `X-Audit-Signature: sha256=<hex>` to `POST /api/v1/runs`;
+- accepts `202` (new run) and `200` (idempotent replay of the same commit) as
+  success;
+- publishes the run id and status in the job summary.
+
+It does not wait for findings or notify anyone: the notification channel comes
+next. For a private repository the API server still needs `AUDIT_GITHUB_TOKEN`
+with read access; the workflow only triggers the run.
+
+The workflow must exist on the branch that receives the push. Merge it to
+`main` and bring it into `agent-audit` before expecting a push there to trigger.
+
+### Test the signature locally
+
+```bash
+BODY='{"repo_full_name":"acme/demo","commit_sha":"abcdef1234567890","ref":"refs/heads/agent-audit"}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$AUDIT_WEBHOOK_SECRET" | sed 's/^.* //')
+curl -s -X POST "$AUDIT_API_URL/api/v1/runs" \
+  -H 'Content-Type: application/json' \
+  -H "X-Audit-Signature: sha256=$SIG" \
+  --data-binary "$BODY"
+```
 
 ## Tests
 
