@@ -1,22 +1,11 @@
 """Translate validated agent output into domain finding drafts."""
 
-import re
-
+from audit_agent.agents.mapping import normalize_rule_id
 from audit_agent.agents.security.schema import AgentFinding, SecurityReview
 from audit_agent.domain.enums import Dimension, Severity
 from audit_agent.domain.findings import FindingDraft
 
-RULE_ID_MAX_LENGTH = 64
-SLUG_SEPARATORS = re.compile(r"[^a-z0-9]+")
-
-
-def normalize_rule_id(value: str | None) -> str | None:
-    if not value:
-        return None
-    slug = SLUG_SEPARATORS.sub("-", value.strip().lower()).strip("-")
-    if not slug:
-        return None
-    return slug[:RULE_ID_MAX_LENGTH]
+__all__ = ["finding_to_draft", "normalize_rule_id", "review_to_drafts"]
 
 
 def finding_to_draft(finding: AgentFinding) -> FindingDraft:
