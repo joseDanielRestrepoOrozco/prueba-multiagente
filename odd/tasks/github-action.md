@@ -38,4 +38,8 @@ L2 (2026-12-10, implementation): workflow uses the GitHub context, signs the exa
 
 L3 (2026-12-10, docs): README documents the two repository secrets, the reachability requirement (no localhost), the private-repo token on the server side, the branch requirement, and a local signature test.
 
-Risk: item 5 (CI trigger). Independent verification pending.
+L4 (2026-12-10, native review): two lenses (`review-risk`, `review-reliability`) were captured and admitted `approved`; the exact acknowledgement burned the authority (`gentle-ai.review-acknowledged/v1`). No blocking findings.
+- Risk lens: WARNING that `AUDIT_API_URL` is not forced to `https`; SUGGESTION that the HMAC secret reaches `openssl` argv; SUGGESTION to sanitize API response fields written to `GITHUB_OUTPUT`/summary.
+- Reliability lens (captured): WARNING that retry behavior is pinned only by substring assertions; WARNING that an accepted 200/202 with a non-JSON body fails the job after acceptance; SUGGESTION that shape tests are coupled to literals. A duplicate late lens result added coverage suggestions (mock does not assert the endpoint path, no unreachable-API test, README prose assertions) after approval; informational only, not part of the receipt.
+
+Risk: item 5 (CI trigger), reviewed and approved.
