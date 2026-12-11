@@ -35,9 +35,13 @@ implementation:
 - Agent failure isolation: the deterministic baseline and the other agent are
   preserved and the run finishes `partial`; without an API key the agents are
   skipped.
+- Diff-scoped audits: the GitHub Action sends the changed paths, and the
+  deterministic scan and every agent only see those files.
+- Telegram completion notification (one-way): status, findings and cost when a
+  run finishes; notification failures never change the run.
 
-Not implemented yet: validator agent, GitHub Action, Telegram bot, cost
-dashboard. Those are the next slices.
+Not implemented yet: validator agent, conversational bot (the notification is
+one-way), cost dashboard. Those are the next slices.
 
 ## Architecture
 
@@ -47,11 +51,12 @@ GitHub Action
   → API creates audit_run(status="queued") and returns 202
   → worker claims the run
   → fetches the repository snapshot at the exact SHA
-  → builds a bounded inventory
+  → builds a bounded inventory (all files or the changed paths)
   → runs the deterministic security scan
   → runs the Security, Quality and Testing agents over the same inventory
   → validates evidence, deduplicates, and stores findings
   → marks the run completed (or partial when an agent failed)
+  → sends the Telegram completion notification when configured
   → (next slices) Telegram notification, conversation
 ```
 
@@ -262,19 +267,101 @@ This starts the API on port `8000` and a worker sharing the same SQLite file
 through `./data`. SQLite with WAL is enough for the demo; the repository layer
 is intentionally small so it can be migrated to Postgres for production.
 
+## GitHub Action
+
+`.github/workflows/agent-audit.yml` triggers a signed audit on every push to
+`agent-audit` (and on manual dispatch). It uses the GitHub context directly:
+`github.repository`, `github.sha` and `github.ref`.
+
+Repository secrets required:
+
+| Secret | Purpose |
+| --- | --- |
+| `AUDIT_API_URL` | Base URL of the API reachable from GitHub runners, e.g. `https://audit.example.com` (localhost is not reachable from a hosted runner) |
+| `AUDIT_WEBHOOK_SECRET` | Same value configured on the server; used to sign the request |
+
+```bash
+gh secret set AUDIT_API_URL --body "https://audit.example.com"
+gh secret set AUDIT_WEBHOOK_SECRET --body "<same-secret-as-the-server>"
+```
+
+What the job does:
+
+- fails fast if a secret is missing;
+- computes the changed paths of the push through the GitHub compare API
+  (`github.event.before..github.sha`) and sends them as `paths`;
+- falls back to a full audit for a new branch (zero/empty `before`), a compare
+  API error, a comparison at the 300-file API limit, or more than 200 paths;
+- builds the exact JSON body and signs it with HMAC-SHA256;
+- sends `X-Audit-Signature: sha256=<hex>` to `POST /api/v1/runs`;
+- accepts `202` (new run) and `200` (idempotent replay of the same commit) as
+  success;
+- publishes the run id and status in the job summary.
+
+It does not wait for findings: the worker sends the Telegram notification when
+the run finishes. For a private repository the API server still needs
+`AUDIT_GITHUB_TOKEN` with read access; the workflow only triggers the run.
+
+The workflow must exist on the branch that receives the push. Merge it to
+`main` and bring it into `agent-audit` before expecting a push there to trigger.
+
+### Test the signature locally
+
+```bash
+BODY='{"repo_full_name":"acme/demo","commit_sha":"abcdef1234567890","ref":"refs/heads/agent-audit"}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$AUDIT_WEBHOOK_SECRET" | sed 's/^.* //')
+curl -s -X POST "$AUDIT_API_URL/api/v1/runs" \
+  -H 'Content-Type: application/json' \
+  -H "X-Audit-Signature: sha256=$SIG" \
+  --data-binary "$BODY"
+```
+
+## Telegram notifications
+
+When `AUDIT_TELEGRAM_BOT_TOKEN` and `AUDIT_TELEGRAM_CHAT_ID` are set, the worker
+sends one plain-text message after every run finishes (`completed`, `partial` or
+`failed`):
+
+```text
+COMPLETED — acme/payments@39171b9
+Security scan completed: 12 files scanned, 2 finding(s) (critical: 1, high: 1, medium: 0). Agent: ...
+Findings: 2 (critical: 1, high: 1, medium: 0, low: 0)
+- [critical] Unauthenticated ping endpoint permits shell injection — app.py:39
+- [high] User lookup concatenates request input into SQL — app.py:21
+Cost: $0.001234 | tokens: 21000 in / 2500 out
+```
+
+- Up to 8 findings, highest severity first; the message stays below Telegram's
+  limit and is truncated at a line boundary.
+- It never includes evidence snippets, source code or secret values; titles and
+  paths pass through the same redactor used for stored findings.
+- A Telegram failure is recorded as an error event and never changes the run
+  status.
+- Empty token or chat disables the notifier. The demo does not notify; worker
+  runs notify even when the LLM agents are disabled, including final failures.
+
+```bash
+# .env
+AUDIT_TELEGRAM_BOT_TOKEN=123456:AA...
+AUDIT_TELEGRAM_CHAT_ID=-1001234567890
+AUDIT_TELEGRAM_API_URL=https://api.telegram.org
+```
+
 ## Tests
 
 ```bash
 uv run pytest
 ```
 
-The 82 tests cover the API contract, idempotency, HMAC enforcement, event
+The 127 tests cover the API contract, idempotency, HMAC enforcement, event
 recording, service-level claim/stale/retry behavior, snapshot extraction
 (including path traversal), inventory limits, secret detection, secret masking,
 finding persistence, deduplication, audit failure/requeue, the findings API,
 the skill-pack loader, the shared read-only tools, evidence validation,
-structured-output orchestration with a deterministic model for all three dimensions,
-agent cost accounting, and `partial` runs when an agent fails.
+structured-output orchestration with a deterministic model for all three
+dimensions, agent cost accounting, `partial` runs, diff-scoped inventories,
+scope validation/persistence, Telegram message formatting and adapter behavior,
+notification failure isolation, and the GitHub Action trigger and diff logic.
 
 Three extra live tests call the real model. They are skipped by default:
 
@@ -327,7 +414,8 @@ RUN_LIVE_LLM=1 uv run pytest tests/test_security_agent_live.py -q
 
 ## Next step
 
-Add the validator agent, then the GitHub Action, and the Telegram conversation.
+Add the conversational Telegram bot (ChatAgent), the validator agent and the
+cost dashboard.
 
 ## Limitations
 
@@ -342,5 +430,9 @@ Add the validator agent, then the GitHub Action, and the Telegram conversation.
   are dropped and counted, not retried indefinitely.
 - The three agents run sequentially over the same snapshot; each one pays its
   own tokens, so enabling all three roughly triples the per-run model cost.
+- The audit scope is capped at 200 paths; larger pushes fall back to a full
+  audit instead of silently missing files. The compare API caps at 300 files.
+- Telegram notifications are one-way; the conversational bot (ChatAgent) is the
+  next slice.
 - SQLite, a single worker and a single model provider are enough for the
   technical exercise, not for horizontal scale.

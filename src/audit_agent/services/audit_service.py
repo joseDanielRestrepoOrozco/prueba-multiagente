@@ -3,12 +3,14 @@ import logging
 from audit_agent.domain.entities import AuditRun, Finding
 from audit_agent.domain.enums import RunStatus
 from audit_agent.domain.findings import AgentReviewResult, severity_counts
+from audit_agent.domain.notifications import build_completion_message
 from audit_agent.domain.outcomes import RunOutcome
 from audit_agent.domain.snapshots import Inventory, Snapshot, TextReader
 from audit_agent.domain.time import utcnow
 from audit_agent.services.finding_service import FindingService
 from audit_agent.services.ports import (
     InventoryBuilder,
+    Notifier,
     QualityReviewer,
     SecretScanner,
     SecurityReviewer,
@@ -47,6 +49,7 @@ class AuditService:
         security_agent: SecurityReviewer | None = None,
         quality_agent: QualityReviewer | None = None,
         testing_agent: TestingReviewer | None = None,
+        notifier: Notifier | None = None,
     ) -> None:
         self.runs = runs
         self.findings = findings
@@ -58,6 +61,7 @@ class AuditService:
         self.security_agent = security_agent
         self.quality_agent = quality_agent
         self.testing_agent = testing_agent
+        self.notifier = notifier
 
     def execute(self, run: AuditRun) -> RunOutcome:
         snapshot: Snapshot | None = None
@@ -77,19 +81,33 @@ class AuditService:
             )
             snapshot = self.fetcher.fetch(run.repo_full_name, run.commit_sha)
             reader = self.reader_factory.for_root(snapshot.root)
-            inventory = self.inventory_builder.build(snapshot.root)
+            scope_paths = self.runs.get_scope(run.id)
+            inventory = self.inventory_builder.build(
+                snapshot.root,
+                allowed_paths=set(scope_paths) if scope_paths else None,
+            )
+            recon_data = {
+                "files_scanned": len(inventory.files),
+                "total_files_seen": inventory.total_files_seen,
+                "skipped_binary": inventory.skipped_binary,
+                "skipped_large": inventory.skipped_large,
+                "truncated": inventory.truncated,
+            }
+            recon_message = f"Indexed {len(inventory.files)} files"
+            if scope_paths:
+                indexed = {snapshot_file.path for snapshot_file in inventory.files}
+                recon_data["scope_paths"] = len(scope_paths)
+                recon_data["scope_missing"] = len(set(scope_paths) - indexed)
+                recon_message = (
+                    f"Indexed {len(inventory.files)} changed file(s) "
+                    f"of {len(scope_paths)} scoped path(s)"
+                )
 
             self.runs.record_stage(
                 run,
                 "recon",
-                f"Indexed {len(inventory.files)} files",
-                data={
-                    "files_scanned": len(inventory.files),
-                    "total_files_seen": inventory.total_files_seen,
-                    "skipped_binary": inventory.skipped_binary,
-                    "skipped_large": inventory.skipped_large,
-                    "truncated": inventory.truncated,
-                },
+                recon_message,
+                data=recon_data,
             )
 
             drafts = self.scanner.scan(
@@ -158,6 +176,7 @@ class AuditService:
                 quality_result,
                 testing_result,
                 failed_labels,
+                scope_paths=len(scope_paths),
             )
             self.runs.record_stage(run, "summarize", summary)
 
@@ -175,10 +194,13 @@ class AuditService:
                 cost_usd=sum((result.cost_usd for result in results), 0.0),
             )
             self.runs.complete(run, outcome)
+            self._notify(run, findings, outcome)
             return outcome
         except Exception as exc:  # noqa: BLE001 - one run must not kill the worker
             logger.exception("Run %s failed", run.id)
-            self.runs.fail_attempt(run, f"{type(exc).__name__}: {exc}")
+            saved = self.runs.fail_attempt(run, f"{type(exc).__name__}: {exc}")
+            if saved.status == RunStatus.failed:
+                self.notify_failed(saved)
             return RunOutcome(status=run.status, summary="")
         finally:
             if snapshot is not None:
@@ -250,6 +272,7 @@ class AuditService:
         quality_result: AgentReviewResult | None,
         testing_result: AgentReviewResult | None,
         failed_labels: list[str],
+        scope_paths: int = 0,
     ) -> str:
         if findings:
             summary = (
@@ -293,4 +316,41 @@ class AuditService:
             joined = ", ".join(failed_labels[:-1]) + f" and {failed_labels[-1]}"
             summary += f" {joined} failed; the remaining results were preserved."
 
+        if scope_paths:
+            summary += f" Scoped to {scope_paths} changed path(s)."
+
         return summary
+
+    def notify_failed(self, run: AuditRun) -> None:
+        """Send the completion notification for a run that finished failed."""
+
+        findings = self.findings.list_by_run(run.id)
+        outcome = RunOutcome(
+            status=RunStatus.failed,
+            summary=f"Run failed after {run.attempts} attempt(s).",
+            findings_count=len(findings),
+        )
+        self._notify(run, findings, outcome)
+
+    def _notify(self, run: AuditRun, findings: list[Finding], outcome: RunOutcome) -> None:
+        if self.notifier is None:
+            return
+        try:
+            message = build_completion_message(run, findings, outcome)
+            self.notifier.send(self.findings.redactor.redact(message))
+            self.runs.record_stage(run, "notify", "Completion notification sent")
+        except Exception as exc:  # noqa: BLE001 - notification must never fail the run
+            # Never log the exception text: the Telegram adapter URL contains the
+            # bot token, so only a status or the exception type is recorded.
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            detail = f"HTTP {status_code}" if status_code is not None else type(exc).__name__
+            logger.warning("Notification failed for run %s (%s)", run.id, detail)
+            try:
+                self.runs.record_stage(
+                    run,
+                    "notify",
+                    f"Notification failed: {detail}",
+                    level="error",
+                )
+            except Exception:  # noqa: BLE001 - the run already finished
+                logger.exception("Could not record notification failure for run %s", run.id)

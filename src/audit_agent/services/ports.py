@@ -1,3 +1,4 @@
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -54,7 +55,12 @@ class SnapshotFetcher(Protocol):
 
 
 class InventoryBuilder(Protocol):
-    def build(self, root: Path) -> Inventory: ...
+    def build(
+        self,
+        root: Path,
+        *,
+        allowed_paths: Collection[str] | None = None,
+    ) -> Inventory: ...
 
 
 class TextReaderFactory(Protocol):
@@ -73,6 +79,16 @@ class SecretScanner(Protocol):
 
 class SecretRedactor(Protocol):
     def redact(self, text: str) -> str: ...
+
+
+class RunScopeRepository(Protocol):
+    def replace(self, run_id: str, paths: Sequence[str]) -> None: ...
+
+    def get(self, run_id: str) -> tuple[str, ...]: ...
+
+
+class Notifier(Protocol):
+    def send(self, text: str) -> None: ...
 
 
 class SecurityReviewer(Protocol):

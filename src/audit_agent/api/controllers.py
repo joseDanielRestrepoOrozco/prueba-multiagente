@@ -55,6 +55,7 @@ class RunController:
             payload.repo_full_name,
             payload.commit_sha,
             payload.ref,
+            payload.paths,
         )
         if created:
             response.status_code = status.HTTP_202_ACCEPTED

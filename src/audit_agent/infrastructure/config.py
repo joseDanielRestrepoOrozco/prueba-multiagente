@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     llm_output_tokens_limit: int = 8_000
     llm_request_timeout_seconds: float = 240.0
 
+    # Telegram completion notification. Empty token or chat disables it.
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_api_url: str = "https://api.telegram.org"
+
 
 @lru_cache
 def get_settings() -> Settings:

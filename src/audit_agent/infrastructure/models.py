@@ -84,3 +84,10 @@ class FindingModel(SQLModel, table=True):
     evidence_verified: bool = False
     fingerprint: str = Field(index=True)
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class RunScopeModel(SQLModel, table=True):
+    __tablename__ = "run_scopes"
+
+    run_id: str = Field(primary_key=True, foreign_key="audit_runs.id")
+    paths_json: str

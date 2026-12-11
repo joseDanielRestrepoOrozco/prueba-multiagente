@@ -1,0 +1,175 @@
+name: Agent Audit
+
+on:
+  push:
+    branches:
+      - agent-audit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-audit-${{ github.repository }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  trigger-audit:
+    name: Trigger audit run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check configuration
+        env:
+          API_URL: ${{ secrets.AUDIT_API_URL }}
+          WEBHOOK_SECRET: ${{ secrets.AUDIT_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          API_URL="${API_URL:-}"
+          WEBHOOK_SECRET="${WEBHOOK_SECRET:-}"
+          if [ -z "${API_URL}" ]; then
+            echo "::error::Missing repository secret AUDIT_API_URL (for example https://audit.example.com)"
+            exit 1
+          fi
+          if [ -z "${WEBHOOK_SECRET}" ]; then
+            echo "::error::Missing repository secret AUDIT_WEBHOOK_SECRET"
+            exit 1
+          fi
+
+      - name: Compute changed paths
+        id: changed
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+        run: |
+          set -euo pipefail
+          BEFORE="${BEFORE:-}"
+          GITHUB_API_URL="${GITHUB_API_URL:-https://api.github.com}"
+          ZERO="0000000000000000000000000000000000000000"
+          echo "[]" > paths.json
+
+          if [ -z "${BEFORE}" ] || [ "${BEFORE}" = "${ZERO}" ]; then
+            echo "No base commit; auditing the whole snapshot."
+            exit 0
+          fi
+
+          HTTP_CODE=$(curl -sS --max-time 30 --retry 2 --retry-connrefused \
+            -o compare.json -w '%{http_code}' \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H 'Accept: application/vnd.github+json' \
+            "${GITHUB_API_URL}/repos/${REPO}/compare/${BEFORE}...${SHA}")
+
+          if [ "${HTTP_CODE}" -ne 200 ]; then
+            echo "::warning::Compare API returned HTTP ${HTTP_CODE}; auditing the whole snapshot."
+            exit 0
+          fi
+
+          python3 - <<'PY'
+          import json
+
+          with open("compare.json", encoding="utf-8") as handle:
+              data = json.load(handle)
+
+          files = data.get("files", [])
+          if len(files) >= 300:
+              print("::warning::Comparison truncated at the GitHub API limit; auditing the whole snapshot.")
+              paths = []
+          else:
+              paths = [
+                  item["filename"]
+                  for item in files
+                  if item.get("status") != "removed" and item.get("filename")
+              ]
+              if len(paths) > 200:
+                  print("::warning::More than 200 changed paths; auditing the whole snapshot.")
+                  paths = []
+
+          with open("paths.json", "w", encoding="utf-8") as handle:
+              json.dump(paths, handle)
+          print(f"Changed paths: {len(paths)}")
+          PY
+
+      - name: Send signed run request
+        id: audit
+        env:
+          API_URL: ${{ secrets.AUDIT_API_URL }}
+          WEBHOOK_SECRET: ${{ secrets.AUDIT_WEBHOOK_SECRET }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          API_URL="${API_URL:-}"
+          WEBHOOK_SECRET="${WEBHOOK_SECRET:-}"
+          REPO="${REPO:-}"
+          SHA="${SHA:-}"
+          REF="${REF:-}"
+          API_URL="${API_URL%/}"
+
+          BODY=$(python3 - <<'PY'
+          import json
+          import os
+
+          try:
+              with open("paths.json", encoding="utf-8") as handle:
+                  paths = json.load(handle)
+          except (OSError, ValueError):
+              paths = []
+
+          print(
+              json.dumps(
+                  {
+                      "repo_full_name": os.environ["REPO"],
+                      "commit_sha": os.environ["SHA"],
+                      "ref": os.environ["REF"],
+                      "paths": paths,
+                  },
+                  separators=(",", ":"),
+              )
+          )
+          PY
+          )
+
+          SIGNATURE=$(printf '%s' "${BODY}" | openssl dgst -sha256 -hmac "${WEBHOOK_SECRET}" | sed 's/^.* //')
+
+          HTTP_CODE=$(curl -sS --max-time 30 --retry 2 --retry-connrefused \
+            -o response.json -w '%{http_code}' \
+            -X POST "${API_URL}/api/v1/runs" \
+            -H 'Content-Type: application/json' \
+            -H "X-Audit-Signature: sha256=${SIGNATURE}" \
+            --data-binary "${BODY}")
+
+          cat response.json
+          echo
+          if [ "${HTTP_CODE}" -ne 202 ] && [ "${HTTP_CODE}" -ne 200 ]; then
+            echo "::error::Audit API returned HTTP ${HTTP_CODE}"
+            exit 1
+          fi
+
+          python3 - "${HTTP_CODE}" <<'PY'
+          import json
+          import os
+          import sys
+
+          http_code = sys.argv[1]
+          with open("response.json", encoding="utf-8") as handle:
+              data = json.load(handle)
+
+          run_id = data.get("id", "")
+          run_status = data.get("status", "")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"run_id={run_id}\n")
+              output.write(f"run_status={run_status}\n")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Agent Audit\n\n")
+              summary.write(f"- Repository: `{data.get('repo_full_name', '')}`\n")
+              summary.write(f"- Commit: `{data.get('commit_sha', '')}`\n")
+              summary.write(f"- Run: `{run_id}`\n")
+              summary.write(f"- Status: `{run_status}`\n")
+              summary.write(f"- HTTP: `{http_code}`\n")
+          PY
