@@ -1,4 +1,4 @@
-from audit_agent.agents.security.evidence import EvidenceValidator
+from audit_agent.agents.evidence import EvidenceValidator
 from audit_agent.agents.security.schema import AgentFinding, SecurityReview
 from audit_agent.infrastructure.inventory import FileTextReader
 

@@ -3,10 +3,10 @@ import json
 import pytest
 from pydantic_ai import ModelRetry
 
-from audit_agent.agents.security.tools import RepositoryContext
-from audit_agent.agents.security.tools import list_repository_files as list_files
-from audit_agent.agents.security.tools import read_repository_file as read_file
-from audit_agent.agents.security.tools import search_repository_code as search_code
+from audit_agent.agents.tools import RepositoryContext
+from audit_agent.agents.tools import list_repository_files as list_files
+from audit_agent.agents.tools import read_repository_file as read_file
+from audit_agent.agents.tools import search_repository_code as search_code
 from audit_agent.infrastructure.inventory import FileTextReader, build_inventory
 
 

@@ -9,10 +9,21 @@ to the model once for correction; what still fails is dropped.
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
-from audit_agent.agents.security.schema import AgentFinding, SecurityReview
 from audit_agent.domain.findings import safe_relative_path
 from audit_agent.domain.snapshots import TextReader
+
+
+class EvidenceFinding(Protocol):
+    file_path: str
+    line_start: int
+    line_end: int | None
+    evidence: str
+
+
+class EvidenceReview(Protocol):
+    findings: Sequence[EvidenceFinding]
 
 LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+:\s?")
 MAX_CITED_LINES = 40
@@ -62,7 +73,7 @@ class EvidenceValidator:
             self._cache[relative_path] = None if text is None else text.splitlines()
         return self._cache[relative_path]
 
-    def validate(self, review: SecurityReview) -> list[EvidenceIssue]:
+    def validate(self, review: EvidenceReview) -> list[EvidenceIssue]:
         issues: list[EvidenceIssue] = []
         for index, finding in enumerate(review.findings):
             reason, cited_lines = self._check(finding)
@@ -70,7 +81,7 @@ class EvidenceValidator:
                 issues.append(EvidenceIssue(index=index, reason=reason, cited_lines=cited_lines))
         return issues
 
-    def _check(self, finding: AgentFinding) -> tuple[str | None, str | None]:
+    def _check(self, finding: EvidenceFinding) -> tuple[str | None, str | None]:
         relative_path = safe_relative_path(finding.file_path)
         if relative_path is None:
             return "path is not a safe repository-relative path", None
