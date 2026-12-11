@@ -25,6 +25,8 @@ jobs:
           WEBHOOK_SECRET: ${{ secrets.AUDIT_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
+          API_URL="${API_URL:-}"
+          WEBHOOK_SECRET="${WEBHOOK_SECRET:-}"
           if [ -z "${API_URL}" ]; then
             echo "::error::Missing repository secret AUDIT_API_URL (for example https://audit.example.com)"
             exit 1
@@ -44,6 +46,11 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           set -euo pipefail
+          API_URL="${API_URL:-}"
+          WEBHOOK_SECRET="${WEBHOOK_SECRET:-}"
+          REPO="${REPO:-}"
+          SHA="${SHA:-}"
+          REF="${REF:-}"
           API_URL="${API_URL%/}"
 
           BODY=$(python3 - <<'PY'
@@ -73,6 +80,7 @@ jobs:
             --data-binary "${BODY}")
 
           cat response.json
+          echo
           if [ "${HTTP_CODE}" -ne 202 ] && [ "${HTTP_CODE}" -ne 200 ]; then
             echo "::error::Audit API returned HTTP ${HTTP_CODE}"
             exit 1
