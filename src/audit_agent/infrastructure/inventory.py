@@ -1,4 +1,5 @@
 import os
+from collections.abc import Collection
 from pathlib import Path
 
 from audit_agent.domain.snapshots import Inventory, SnapshotFile
@@ -155,12 +156,18 @@ class FileInventoryBuilder:
         self.max_files = max_files
         self.max_file_bytes = max_file_bytes
 
-    def build(self, root: Path) -> Inventory:
+    def build(
+        self,
+        root: Path,
+        *,
+        allowed_paths: Collection[str] | None = None,
+    ) -> Inventory:
         files: list[SnapshotFile] = []
         total_files_seen = 0
         skipped_binary = 0
         skipped_large = 0
         root = root.resolve()
+        allowed = set(allowed_paths) if allowed_paths is not None else None
 
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted(
@@ -169,6 +176,11 @@ class FileInventoryBuilder:
             for filename in sorted(filenames):
                 total_files_seen += 1
                 absolute_path = Path(dirpath) / filename
+                relative_path = absolute_path.relative_to(root).as_posix()
+
+                if allowed is not None and relative_path not in allowed:
+                    continue
+
                 suffix = absolute_path.suffix.lower()
 
                 if suffix in BINARY_SUFFIXES:
@@ -189,7 +201,6 @@ class FileInventoryBuilder:
                     skipped_binary += 1
                     continue
 
-                relative_path = absolute_path.relative_to(root).as_posix()
                 files.append(
                     SnapshotFile(
                         path=relative_path,
@@ -240,6 +251,7 @@ def build_inventory(
     *,
     max_files: int | None = None,
     max_file_bytes: int | None = None,
+    allowed_paths: Collection[str] | None = None,
 ) -> Inventory:
     """Convenience for tests and local tools; services inject a builder."""
 
@@ -248,4 +260,4 @@ def build_inventory(
         max_file_bytes=(
             settings.inventory_max_file_bytes if max_file_bytes is None else max_file_bytes
         ),
-    ).build(root)
+    ).build(root, allowed_paths=allowed_paths)

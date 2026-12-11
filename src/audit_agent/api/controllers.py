@@ -48,13 +48,14 @@ class RunController:
         except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=exc.errors(),
+                detail=exc.errors(include_url=False, include_context=False, include_input=False),
             ) from exc
 
         run, created = self.runs.create_or_get(
             payload.repo_full_name,
             payload.commit_sha,
             payload.ref,
+            payload.paths,
         )
         if created:
             response.status_code = status.HTTP_202_ACCEPTED

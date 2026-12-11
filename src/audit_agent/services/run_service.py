@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import timedelta
 
 from audit_agent.domain.entities import AuditRun, RunEvent
@@ -5,7 +6,7 @@ from audit_agent.domain.enums import RunStatus
 from audit_agent.domain.errors import DuplicateRunError, RunNotFoundError
 from audit_agent.domain.outcomes import RunOutcome
 from audit_agent.domain.time import utcnow
-from audit_agent.services.ports import EventRepository, RunRepository
+from audit_agent.services.ports import EventRepository, RunRepository, RunScopeRepository
 
 
 class RunService:
@@ -17,16 +18,19 @@ class RunService:
         events: EventRepository,
         *,
         default_max_attempts: int,
+        scopes: RunScopeRepository | None = None,
     ) -> None:
         self.runs = runs
         self.events = events
         self.default_max_attempts = default_max_attempts
+        self.scopes = scopes
 
     def create_or_get(
         self,
         repo_full_name: str,
         commit_sha: str,
         ref: str,
+        paths: Sequence[str] = (),
     ) -> tuple[AuditRun, bool]:
         commit_sha = commit_sha.lower()
         existing = self.runs.get_by_repo_and_sha(repo_full_name, commit_sha)
@@ -48,6 +52,9 @@ class RunService:
                 raise
             return existing, False
 
+        if self.scopes is not None and paths:
+            self.scopes.replace(created.id, tuple(paths))
+
         self.events.add(
             RunEvent(
                 run_id=created.id,
@@ -56,6 +63,11 @@ class RunService:
             )
         )
         return created, True
+
+    def get_scope(self, run_id: str) -> tuple[str, ...]:
+        if self.scopes is None:
+            return ()
+        return self.scopes.get(run_id)
 
     def get(self, run_id: str) -> AuditRun:
         run = self.runs.get(run_id)

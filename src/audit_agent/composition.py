@@ -16,10 +16,13 @@ from audit_agent.infrastructure.redaction import SecretRedactorAdapter
 from audit_agent.infrastructure.repositories.events import SqlEventRepository
 from audit_agent.infrastructure.repositories.findings import SqlFindingRepository
 from audit_agent.infrastructure.repositories.runs import SqlRunRepository
+from audit_agent.infrastructure.repositories.scopes import SqlRunScopeRepository
 from audit_agent.infrastructure.scanners.secrets import SecretScannerAdapter
+from audit_agent.infrastructure.telegram import TelegramNotifier
 from audit_agent.services.audit_service import AuditService
 from audit_agent.services.finding_service import FindingService
 from audit_agent.services.ports import (
+    Notifier,
     QualityReviewer,
     SecurityReviewer,
     SnapshotFetcher,
@@ -33,6 +36,7 @@ def build_run_service(session: Session) -> RunService:
         runs=SqlRunRepository(session),
         events=SqlEventRepository(session),
         default_max_attempts=settings.default_max_attempts,
+        scopes=SqlRunScopeRepository(session),
     )
 
 
@@ -52,6 +56,7 @@ def build_audit_service(
     security_agent: SecurityReviewer | None = None,
     quality_agent: QualityReviewer | None = None,
     testing_agent: TestingReviewer | None = None,
+    notifier: Notifier | None = None,
 ) -> AuditService:
     run_service = run_service or build_run_service(session)
     finding_service = finding_service or build_finding_service(session)
@@ -75,6 +80,7 @@ def build_audit_service(
         security_agent=security_agent,
         quality_agent=quality_agent,
         testing_agent=testing_agent,
+        notifier=notifier,
     )
 
 
@@ -143,6 +149,18 @@ def build_testing_agent() -> TestingAgent | None:
     )
 
 
+def build_notifier() -> TelegramNotifier | None:
+    """Build the Telegram notifier only when token and chat are configured."""
+
+    if not settings.telegram_bot_token or not settings.telegram_chat_id:
+        return None
+    return TelegramNotifier(
+        bot_token=settings.telegram_bot_token,
+        chat_id=settings.telegram_chat_id,
+        api_url=settings.telegram_api_url,
+    )
+
+
 def build_worker_services(session: Session) -> tuple[RunService, AuditService]:
     run_service = build_run_service(session)
     finding_service = build_finding_service(session)
@@ -153,6 +171,7 @@ def build_worker_services(session: Session) -> tuple[RunService, AuditService]:
         security_agent=build_security_agent(),
         quality_agent=build_quality_agent(),
         testing_agent=build_testing_agent(),
+        notifier=build_notifier(),
     )
     return run_service, audit_service
 
@@ -164,6 +183,7 @@ def build_demo_services(
     security_agent: SecurityReviewer | None = None,
     quality_agent: QualityReviewer | None = None,
     testing_agent: TestingReviewer | None = None,
+    notifier: Notifier | None = None,
 ) -> tuple[RunService, AuditService, FindingService]:
     run_service = build_run_service(session)
     finding_service = build_finding_service(session)
@@ -175,5 +195,6 @@ def build_demo_services(
         security_agent=security_agent,
         quality_agent=quality_agent,
         testing_agent=testing_agent,
+        notifier=notifier,
     )
     return run_service, audit_service, finding_service
