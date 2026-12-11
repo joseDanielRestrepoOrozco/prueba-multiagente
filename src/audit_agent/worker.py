@@ -11,6 +11,7 @@ from audit_agent.composition import build_worker_services
 from audit_agent.domain.enums import RunStatus
 from audit_agent.infrastructure.config import settings
 from audit_agent.infrastructure.db import engine, init_db
+from audit_agent.infrastructure.logging import configure_logging
 
 logger = logging.getLogger("audit_agent.worker")
 
@@ -56,10 +57,7 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging()
     stop_event = threading.Event()
 
     def _handle_signal(signum, _frame) -> None:

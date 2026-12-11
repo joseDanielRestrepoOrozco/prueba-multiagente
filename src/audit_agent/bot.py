@@ -11,6 +11,7 @@ import threading
 import time
 
 from audit_agent.infrastructure.config import settings
+from audit_agent.infrastructure.logging import configure_logging
 from audit_agent.infrastructure.telegram_updates import TelegramBotClient
 from audit_agent.services.chat_service import ChatService
 
@@ -65,10 +66,7 @@ def run_bot(
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging()
     stop_event = threading.Event()
 
     def _handle_signal(signum, _frame) -> None:
