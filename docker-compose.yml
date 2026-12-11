@@ -39,3 +39,24 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+  bot:
+    build: .
+    command: python -m audit_agent.bot
+    environment:
+      AUDIT_DATABASE_URL: sqlite:////app/data/audit.db
+      AUDIT_LOG_LEVEL: ${AUDIT_LOG_LEVEL:-INFO}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AUDIT_LLM_MODEL: ${AUDIT_LLM_MODEL:-gpt-6-luna}
+      AUDIT_TELEGRAM_BOT_TOKEN: ${AUDIT_TELEGRAM_BOT_TOKEN:-}
+      AUDIT_TELEGRAM_CHAT_ID: ${AUDIT_TELEGRAM_CHAT_ID:-}
+      AUDIT_TELEGRAM_ALLOWED_CHAT_IDS: ${AUDIT_TELEGRAM_ALLOWED_CHAT_IDS:-}
+      AUDIT_TELEGRAM_API_URL: ${AUDIT_TELEGRAM_API_URL:-https://api.telegram.org}
+      AUDIT_TELEGRAM_POLL_TIMEOUT_SECONDS: ${AUDIT_TELEGRAM_POLL_TIMEOUT_SECONDS:-25}
+      AUDIT_CHAT_HISTORY_MESSAGES: ${AUDIT_CHAT_HISTORY_MESSAGES:-12}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped

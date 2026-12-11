@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_api_url: str = "https://api.telegram.org"
+    # Conversational bot. Comma-separated chat ids; empty falls back to telegram_chat_id.
+    telegram_allowed_chat_ids: str = ""
+    telegram_poll_timeout_seconds: int = 25
+    chat_history_messages: int = 12
 
 
 @lru_cache

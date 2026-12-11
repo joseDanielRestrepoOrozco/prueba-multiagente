@@ -39,9 +39,15 @@ implementation:
   deterministic scan and every agent only see those files.
 - Telegram completion notification (one-way): status, findings and cost when a
   run finishes; notification failures never change the run.
+- Two-way Telegram bot: developers ask about runs and findings and get
+  remediation guidance; only allow-listed chats can talk to it, every answer is
+  redacted, and the bot survives provider and transport failures.
+- Usage report: `GET /api/v1/usage` aggregates run counts, findings, tokens and
+  cost for a window, includes the chat cost, and projects the audit cost at
+  several run volumes.
 
-Not implemented yet: validator agent, conversational bot (the notification is
-one-way), cost dashboard. Those are the next slices.
+Not implemented yet: validator agent and a visual dashboard (the data is exposed
+through the API). Those are the next slices.
 
 ## Architecture
 
@@ -57,7 +63,11 @@ GitHub Action
   → validates evidence, deduplicates, and stores findings
   → marks the run completed (or partial when an agent failed)
   → sends the Telegram completion notification when configured
-  → (next slices) Telegram notification, conversation
+
+Telegram bot (long polling, separate process)
+  → authorized chat asks about a run or a finding
+  → the ChatAgent calls read-only tools over the stored runs, findings and events
+  → the answer is redacted, stored with its token/cost accounting, and sent back
 ```
 
 The API never runs a long audit inside the request. It only validates and
@@ -347,13 +357,78 @@ AUDIT_TELEGRAM_CHAT_ID=-1001234567890
 AUDIT_TELEGRAM_API_URL=https://api.telegram.org
 ```
 
+## Telegram conversational bot
+
+`python -m audit_agent.bot` starts a long-polling bot on the same token. The
+completion notification and the conversation share the token but not the process:
+the notifier talks to one chat, the bot answers every allow-listed chat.
+
+- **Authorization.** `AUDIT_TELEGRAM_ALLOWED_CHAT_IDS` is a comma-separated
+  allow-list; when it is empty the bot only answers `AUDIT_TELEGRAM_CHAT_ID`.
+  Messages from any other chat are ignored and not stored.
+- **Answers.** The `ChatAgent` (`gpt-6-luna`, six read-only tools) reads stored
+  runs, findings and events. It cites `path:line`, gives remediation steps and
+  never reproduces source code, evidence snippets or secret values.
+- **Context.** The last `AUDIT_CHAT_HISTORY_MESSAGES` messages (default 12) of
+  the same chat are sent as context, so the conversation is multi-turn.
+- **Cost.** Every answered turn stores prompt tokens, completion tokens and cost;
+  `GET /api/v1/usage` includes them.
+- **Reliability.** A duplicate `update_id` is processed once (the update is
+  marked before the model call), a provider failure returns a short fallback
+  message, transport errors are logged by type only (the URL holds the token),
+  and the polling loop keeps running until SIGINT/SIGTERM.
+
+```bash
+# .env (in addition to the notification settings)
+AUDIT_TELEGRAM_ALLOWED_CHAT_IDS=-1001234567890
+AUDIT_TELEGRAM_POLL_TIMEOUT_SECONDS=25
+AUDIT_CHAT_HISTORY_MESSAGES=12
+```
+
+```bash
+uv run python -m audit_agent.bot
+```
+
+## Usage and cost projection
+
+`GET /api/v1/usage?days=30&runs_per_month=1000` returns the aggregate for the
+window and the projection:
+
+```json
+{
+  "window_days": 30,
+  "audit": {
+    "runs": 12, "completed": 10, "failed": 1, "partial": 1,
+    "findings": 34, "prompt_tokens": 210000,
+    "completion_tokens": 25000, "cost_usd": 0.0812
+  },
+  "chat": {"prompt_tokens": 9000, "completion_tokens": 2500, "cost_usd": 0.0041},
+  "cost_per_run_usd": 0.006767,
+  "projections": [
+    {"runs_per_month": 100, "projected_audit_cost_usd": 0.6767},
+    {"runs_per_month": 500, "projected_audit_cost_usd": 3.3835},
+    {"runs_per_month": 1000, "projected_audit_cost_usd": 6.767},
+    {"runs_per_month": 5000, "projected_audit_cost_usd": 33.835}
+  ],
+  "projected_chat_cost_usd": 0.0041
+}
+```
+
+- The projection applies the average cost per run observed in the window to
+  other volumes. It is an **estimate**, not a billing guarantee, and it assumes
+  the same model, scope and agent set.
+- Chat cost is measured for the window and scaled to 30 days; it grows with
+  conversation volume, not with runs.
+- The values come from stored data only; no external pricing call is made at
+  read time. The per-run cost is computed by `genai-prices` when the agents run.
+
 ## Tests
 
 ```bash
 uv run pytest
 ```
 
-The 127 tests cover the API contract, idempotency, HMAC enforcement, event
+The 161 tests cover the API contract, idempotency, HMAC enforcement, event
 recording, service-level claim/stale/retry behavior, snapshot extraction
 (including path traversal), inventory limits, secret detection, secret masking,
 finding persistence, deduplication, audit failure/requeue, the findings API,
@@ -361,7 +436,10 @@ the skill-pack loader, the shared read-only tools, evidence validation,
 structured-output orchestration with a deterministic model for all three
 dimensions, agent cost accounting, `partial` runs, diff-scoped inventories,
 scope validation/persistence, Telegram message formatting and adapter behavior,
-notification failure isolation, and the GitHub Action trigger and diff logic.
+notification failure isolation, the GitHub Action trigger and diff logic, the
+chat agent tools and cost accounting, chat authorization/idempotency/redaction,
+the Telegram update adapter and the bot loop, and the usage report and
+`/api/v1/usage` contract.
 
 Three extra live tests call the real model. They are skipped by default:
 
@@ -414,8 +492,8 @@ RUN_LIVE_LLM=1 uv run pytest tests/test_security_agent_live.py -q
 
 ## Next step
 
-Add the conversational Telegram bot (ChatAgent), the validator agent and the
-cost dashboard.
+Add the validator agent and the visual dashboard that consumes the existing
+`/api/v1/usage` and runs data.
 
 ## Limitations
 
@@ -432,7 +510,11 @@ cost dashboard.
   own tokens, so enabling all three roughly triples the per-run model cost.
 - The audit scope is capped at 200 paths; larger pushes fall back to a full
   audit instead of silently missing files. The compare API caps at 300 files.
-- Telegram notifications are one-way; the conversational bot (ChatAgent) is the
-  next slice.
-- SQLite, a single worker and a single model provider are enough for the
-  technical exercise, not for horizontal scale.
+- The projections are estimates from the observed window; they do not model
+  provider price changes or a different agent/model mix.
+- The bot uses long polling, so one process serves all chats; a webhook
+  deployment is the next step for horizontal scale.
+- The chat keeps the last messages as plain text; it does not keep tool-call
+  history, so a very long or tool-heavy exchange is summarized by truncation.
+- SQLite, a single worker, a single bot process and a single model provider are
+  enough for the technical exercise, not for horizontal scale.

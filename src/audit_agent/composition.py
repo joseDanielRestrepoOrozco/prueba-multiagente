@@ -2,10 +2,12 @@ from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from sqlmodel import Session
 
+from audit_agent.agents.chat.agent import ChatAgent
 from audit_agent.agents.quality.agent import QualityAgent
 from audit_agent.agents.review import AgentLimits
 from audit_agent.agents.security.agent import SecurityAgent
 from audit_agent.agents.testing.agent import TestingAgent
+from audit_agent.infrastructure.audit_reader import SqlAuditReader
 from audit_agent.infrastructure.config import settings
 from audit_agent.infrastructure.github import GitHubSnapshotFetcher
 from audit_agent.infrastructure.inventory import (
@@ -13,6 +15,7 @@ from audit_agent.infrastructure.inventory import (
     FileTextReaderFactory,
 )
 from audit_agent.infrastructure.redaction import SecretRedactorAdapter
+from audit_agent.infrastructure.repositories.chat import SqlChatRepository
 from audit_agent.infrastructure.repositories.events import SqlEventRepository
 from audit_agent.infrastructure.repositories.findings import SqlFindingRepository
 from audit_agent.infrastructure.repositories.runs import SqlRunRepository
@@ -20,7 +23,9 @@ from audit_agent.infrastructure.repositories.scopes import SqlRunScopeRepository
 from audit_agent.infrastructure.repositories.usage import SqlUsageRepository
 from audit_agent.infrastructure.scanners.secrets import SecretScannerAdapter
 from audit_agent.infrastructure.telegram import TelegramNotifier
+from audit_agent.infrastructure.telegram_updates import TelegramBotClient
 from audit_agent.services.audit_service import AuditService
+from audit_agent.services.chat_service import ChatService
 from audit_agent.services.finding_service import FindingService
 from audit_agent.services.ports import (
     Notifier,
@@ -163,8 +168,63 @@ def build_notifier() -> TelegramNotifier | None:
     )
 
 
+def _allowed_chat_ids() -> tuple[str, ...]:
+    """Chat ids allowed to talk to the bot; the notifier chat is the fallback."""
+
+    configured = [
+        item.strip() for item in settings.telegram_allowed_chat_ids.split(",") if item.strip()
+    ]
+    if configured:
+        return tuple(configured)
+    if settings.telegram_chat_id:
+        return (settings.telegram_chat_id,)
+    return ()
+
+
+def build_chat_client() -> TelegramBotClient | None:
+    """Build the Telegram bot client only when a token and an allowed chat exist."""
+
+    if not settings.telegram_bot_token or not _allowed_chat_ids():
+        return None
+    return TelegramBotClient(
+        bot_token=settings.telegram_bot_token,
+        api_url=settings.telegram_api_url,
+    )
+
+
+def build_chat_agent() -> ChatAgent | None:
+    """Build the chat agent only when an API key is configured."""
+
+    if not settings.llm_api_key:
+        return None
+    return ChatAgent(
+        model=_build_model(),
+        model_settings=_build_model_settings(),
+    )
+
+
+def build_chat_service(session: Session) -> ChatService | None:
+    """Build the conversational service; None keeps the bot disabled."""
+
+    agent = build_chat_agent()
+    allowed = _allowed_chat_ids()
+    if agent is None or not settings.telegram_bot_token or not allowed:
+        return None
+    return ChatService(
+        chats=SqlChatRepository(session),
+        reader=SqlAuditReader(session),
+        agent=agent,
+        redactor=SecretRedactorAdapter(),
+        allowed_chat_ids=allowed,
+        history_limit=settings.chat_history_messages,
+    )
+
+
 def build_usage_service(session: Session) -> UsageService:
-    return UsageService(SqlUsageRepository(session))
+    return UsageService(
+        SqlUsageRepository(session),
+        chats=SqlChatRepository(session),
+    )
 
 
 def build_worker_services(session: Session) -> tuple[RunService, AuditService]:
