@@ -53,14 +53,17 @@ def build_completion_message(
         ),
     )
 
+    breakdown = (
+        f"critical: {counts['critical']}, high: {counts['high']}, "
+        f"medium: {counts['medium']}, low: {counts['low']}"
+    )
+    if counts["info"]:
+        breakdown += f", info: {counts['info']}"
+
     lines = [
         f"{outcome.status.value.upper()} — {run.repo_full_name}@{run.commit_sha[:7]}",
         outcome.summary,
-        (
-            f"Findings: {len(findings)} "
-            f"(critical: {counts['critical']}, high: {counts['high']}, "
-            f"medium: {counts['medium']})"
-        ),
+        f"Findings: {len(findings)} ({breakdown})",
     ]
     lines.extend(_finding_line(finding) for finding in ordered[:MAX_FINDINGS])
     lines.append(

@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 
 from audit_agent.domain.entities import AuditRun, RunEvent
@@ -117,7 +117,11 @@ class RunService:
             )
         )
 
-    def requeue_stale(self, stale_after_seconds: int) -> int:
+    def requeue_stale(
+        self,
+        stale_after_seconds: int,
+        on_failed: Callable[[AuditRun], None] | None = None,
+    ) -> int:
         cutoff = utcnow() - timedelta(seconds=stale_after_seconds)
         stale_runs = self.runs.list_stale(cutoff)
 
@@ -136,6 +140,8 @@ class RunService:
                         data={"attempts": run.attempts},
                     )
                 )
+                if on_failed is not None:
+                    on_failed(run)
             else:
                 run.status = RunStatus.queued
                 run.worker_id = None

@@ -59,7 +59,7 @@ def test_completion_message_is_sent_with_metadata_only(
     assert len(notifier.texts) == 1
     text = notifier.texts[0]
     assert text.startswith("COMPLETED — acme/demo@")
-    assert "Findings: 1 (critical: 1, high: 0, medium: 0)" in text
+    assert "Findings: 1 (critical: 1, high: 0, medium: 0, low: 0)" in text
     assert "[critical] AWS access key committed to the repository" in text
     assert "app.py:1" in text
     assert "Cost: $" in text

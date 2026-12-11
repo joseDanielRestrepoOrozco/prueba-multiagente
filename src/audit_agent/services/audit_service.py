@@ -198,7 +198,9 @@ class AuditService:
             return outcome
         except Exception as exc:  # noqa: BLE001 - one run must not kill the worker
             logger.exception("Run %s failed", run.id)
-            self.runs.fail_attempt(run, f"{type(exc).__name__}: {exc}")
+            saved = self.runs.fail_attempt(run, f"{type(exc).__name__}: {exc}")
+            if saved.status == RunStatus.failed:
+                self.notify_failed(saved)
             return RunOutcome(status=run.status, summary="")
         finally:
             if snapshot is not None:
@@ -318,6 +320,17 @@ class AuditService:
             summary += f" Scoped to {scope_paths} changed path(s)."
 
         return summary
+
+    def notify_failed(self, run: AuditRun) -> None:
+        """Send the completion notification for a run that finished failed."""
+
+        findings = self.findings.list_by_run(run.id)
+        outcome = RunOutcome(
+            status=RunStatus.failed,
+            summary=f"Run failed after {run.attempts} attempt(s).",
+            findings_count=len(findings),
+        )
+        self._notify(run, findings, outcome)
 
     def _notify(self, run: AuditRun, findings: list[Finding], outcome: RunOutcome) -> None:
         if self.notifier is None:

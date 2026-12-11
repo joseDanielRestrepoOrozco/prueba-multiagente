@@ -325,7 +325,7 @@ sends one plain-text message after every run finishes (`completed`, `partial` or
 ```text
 COMPLETED — acme/payments@39171b9
 Security scan completed: 12 files scanned, 2 finding(s) (critical: 1, high: 1, medium: 0). Agent: ...
-Findings: 2 (critical: 1, high: 1, medium: 0)
+Findings: 2 (critical: 1, high: 1, medium: 0, low: 0)
 - [critical] Unauthenticated ping endpoint permits shell injection — app.py:39
 - [high] User lookup concatenates request input into SQL — app.py:21
 Cost: $0.001234 | tokens: 21000 in / 2500 out
@@ -337,8 +337,8 @@ Cost: $0.001234 | tokens: 21000 in / 2500 out
   paths pass through the same redactor used for stored findings.
 - A Telegram failure is recorded as an error event and never changes the run
   status.
-- Empty token or chat disables the notifier; the demo and agent-less runs do not
-  notify.
+- Empty token or chat disables the notifier. The demo does not notify; worker
+  runs notify even when the LLM agents are disabled, including final failures.
 
 ```bash
 # .env

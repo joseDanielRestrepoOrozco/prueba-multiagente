@@ -75,7 +75,7 @@ def test_message_contains_status_repo_sha_summary_counts_and_cost() -> None:
     assert "acme/demo" in text
     assert COMMIT_SHA[:7] in text
     assert "Audit finished cleanly." in text
-    assert "Findings: 3 (critical: 1, high: 1, medium: 1)" in text
+    assert "Findings: 3 (critical: 1, high: 1, medium: 1, low: 0)" in text
     assert "Cost: $0.001234 | tokens: 1000 in / 200 out" in text
 
 

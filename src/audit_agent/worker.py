@@ -25,7 +25,10 @@ def run_worker(stop_event: threading.Event | None = None) -> None:
             with Session(engine) as session:
                 run_service, audit_service = build_worker_services(session)
 
-                requeued = run_service.requeue_stale(settings.run_stale_after_seconds)
+                requeued = run_service.requeue_stale(
+                    settings.run_stale_after_seconds,
+                    on_failed=audit_service.notify_failed,
+                )
                 if requeued:
                     logger.warning("Requeued %s stale run(s)", requeued)
 

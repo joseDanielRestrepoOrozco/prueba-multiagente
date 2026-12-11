@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from audit_agent.domain.enums import Dimension, RunStatus, Severity
 from audit_agent.domain.findings import safe_relative_path
@@ -32,19 +33,27 @@ class RunCreate(BaseModel):
             if not candidate:
                 continue
             if candidate.startswith("/"):
-                raise ValueError("paths must be repository-relative")
+                raise PydanticCustomError("invalid_path", "paths must be repository-relative")
             relative = safe_relative_path(candidate)
             if relative is None or not relative:
-                raise ValueError("paths must be repository-relative and must not contain '..'")
+                raise PydanticCustomError(
+                    "invalid_path",
+                    "paths must be repository-relative and must not contain '..'",
+                )
             relative = "/".join(part for part in relative.split("/") if part not in ("", "."))
             if not relative:
                 continue
             if len(relative) > 500:
-                raise ValueError("each path must be at most 500 characters")
+                raise PydanticCustomError(
+                        "invalid_path",
+                        "each path must be at most 500 characters",
+                    )
             if relative not in normalized:
                 normalized.append(relative)
+        if values and not normalized:
+            raise PydanticCustomError("invalid_path", "paths must contain a relative path")
         if len(normalized) > 200:
-            raise ValueError("at most 200 paths are allowed")
+            raise PydanticCustomError("invalid_path", "at most 200 paths are allowed")
         return normalized
 
     @field_validator("repo_full_name")

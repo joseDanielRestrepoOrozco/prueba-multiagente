@@ -48,7 +48,7 @@ class RunController:
         except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=exc.errors(include_url=False, include_context=False, include_input=False),
+                detail=exc.errors(),
             ) from exc
 
         run, created = self.runs.create_or_get(
