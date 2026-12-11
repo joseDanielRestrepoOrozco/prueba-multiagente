@@ -6,8 +6,16 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
 from audit_agent.infrastructure import models  # noqa: F401 - populate metadata
+from audit_agent.infrastructure.config import settings
 from audit_agent.infrastructure.db import get_session
 from audit_agent.main import app
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(monkeypatch) -> None:
+    """Keep ambient .env values (a real webhook secret) out of the test suite."""
+
+    monkeypatch.setattr(settings, "webhook_secret", "")
 
 
 @pytest.fixture()

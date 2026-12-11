@@ -84,3 +84,31 @@ class FindingModel(SQLModel, table=True):
     evidence_verified: bool = False
     fingerprint: str = Field(index=True)
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class RunScopeModel(SQLModel, table=True):
+    __tablename__ = "run_scopes"
+
+    run_id: str = Field(primary_key=True, foreign_key="audit_runs.id")
+    paths_json: str
+
+
+class ChatMessageModel(SQLModel, table=True):
+    __tablename__ = "chat_messages"
+
+    id: int | None = Field(default=None, primary_key=True)
+    chat_id: str = Field(index=True)
+    role: str
+    content: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cost_usd: float = 0.0
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class ProcessedUpdateModel(SQLModel, table=True):
+    __tablename__ = "processed_updates"
+
+    update_id: int = Field(primary_key=True)
+    chat_id: str
+    created_at: datetime = Field(default_factory=utcnow)
