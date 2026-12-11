@@ -26,10 +26,10 @@ Non-goals: TestingAgent, ValidatorAgent, GitHub Action, Telegram, dashboard.
 
 | ID | Spec | Route | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S7 | inline | pending | shared harness + security delegation |
-| T2 | S2, S3, S4 | inline | pending | quality package + tests |
-| T3 | S5, S6, S7 | inline | pending | pipeline/composition/demo + tests |
-| T4 | S8 | inline | pending | live smoke + docs |
+| T1 | S1, S7 | inline | done | 714602d |
+| T2 | S2, S3, S4 | inline | done | 828d332 |
+| T3 | S5, S6, S7 | inline | done | 2ff07ac |
+| T4 | S8 | inline | done | live smoke + docs |
 
 ## Log
 
@@ -39,3 +39,11 @@ L1 (2026-12-10, user request verbatim):
 Context: continuation of "Implementar el SecurityAgent... primer agente real del sistema multiagente"; the DOCX requires at least three dimensions, security is done, quality and testing remain.
 
 L2 (2026-12-10, decisions): extract the harness before the third agent instead of duplicating the loop; quality imports shared modules, never security modules. Quality severity excludes `critical`. One OpenAI model/limits configuration serves both agents; usage is summed per run. Branch stacked on `feature/security-agent` because that branch is not merged yet.
+
+L3 (2026-12-10, harness extraction): moved tools and evidence to `agents/`, added shared `prompts.py`, `findings_schema.py`, `mapping.py` and `review.py` (`AgentLimits` + `RepositoryReviewAgent`); `SecurityAgent` is now a thin wrapper. Security suite stayed green (60 passed, 1 skipped).
+
+L4 (2026-12-10, quality package): `QualityReview`/`QualityFinding` with severity high|medium|low, quality run prompt, mapping to `Dimension.quality`, thin `QualityAgent` over the shared runner. Five unit tests plus mapping cover tool use, correction, inventory rejection, empty review and severity cap.
+
+L5 (2026-12-10, pipeline and live): `AuditService` runs security and quality sequentially, sums usage, keeps the other agent's findings when one fails, and marks the run `partial`. Demo with both live agents: 4 files, 7 findings (1 critical, 2 high, 4 medium), 15148 input / 1104 output tokens, $0.000954, quality agent 2 reported/2 verified. Both live tests (`RUN_LIVE_LLM=1`) pass.
+
+L6 (2026-12-10, verification): `uv run pytest` 70 passed + 2 live skipped; `uv run ruff check src tests` clean.

@@ -27,12 +27,13 @@ implementation:
   generic credentials) with masked evidence.
 - Findings persisted in `findings`, deduplicated by fingerprint, and exposed
   through the API.
-- PydanticAI **SecurityAgent** on `gpt-6-luna` (OpenAI Responses API) with three
-  read-only tools (`list_files`, `read_file`, `search_code`), native structured
-  output, deterministic evidence validation, one bounded correction round, and
-  per-run token/cost accounting.
-- Agent failure isolation: the deterministic baseline is preserved and the run
-  finishes `partial`; without an API key the agent is skipped.
+- PydanticAI **SecurityAgent** and **QualityAgent** on `gpt-6-luna` (OpenAI
+  Responses API) sharing one harness: three read-only tools (`list_files`,
+  `read_file`, `search_code`), native structured output, deterministic evidence
+  validation, one bounded correction round, and per-run token/cost accounting.
+- Agent failure isolation: the deterministic baseline and the other agent are
+  preserved and the run finishes `partial`; without an API key the agents are
+  skipped.
 
 Not implemented yet: quality/testing dimensions, GitHub Action, Telegram bot,
 cost dashboard. Those are the next slices.
@@ -47,9 +48,9 @@ GitHub Action
   → fetches the repository snapshot at the exact SHA
   → builds a bounded inventory
   → runs the deterministic security scan
-  → runs the SecurityAgent over the same inventory (if configured)
+  → runs the SecurityAgent and QualityAgent over the same inventory
   → validates evidence, deduplicates, and stores findings
-  → marks the run completed (or partial when the agent failed)
+  → marks the run completed (or partial when an agent failed)
   → (next slices) Telegram notification, conversation
 ```
 
@@ -112,20 +113,26 @@ read-only and must return the product's structured finding schema. The packs in
 `src/audit_agent/skills/` are the adapted versions. See
 `src/audit_agent/skills/README.md` for sources and security notes.
 
-## SecurityAgent
+## LLM agents
 
-The first real agent runs after the deterministic secret scan and extends it.
-It is built with PydanticAI and `gpt-6-luna` through the OpenAI **Responses**
-API: `gpt-6-luna` is a reasoning model, and Chat Completions rejects function
-tools while reasoning is enabled.
+The real agents run after the deterministic secret scan and extend it. They are
+built with PydanticAI and `gpt-6-luna` through the OpenAI **Responses** API:
+`gpt-6-luna` is a reasoning model, and Chat Completions rejects function tools
+while reasoning is enabled. Both agents share one harness in `agents/`; a
+dimension only supplies its schema, skill pack, run prompt and mapping.
+
+| Agent | Dimension | Skill pack | Severity |
+| --- | --- | --- | --- |
+| `SecurityAgent` | security | `security/SKILL.md` | critical/high/medium/low |
+| `QualityAgent` | quality | `quality/SKILL.md` | high/medium/low (critical routes to security) |
 
 - **Read-only tools.** `list_files`, `read_file` and `search_code`. A path must
   come from the snapshot inventory, so traversal, `.git` and vendor directories
   are rejected before any read. Outputs are capped by lines, characters, files
   scanned and result count.
-- **Structured output.** `SecurityReview` (summary + findings) is requested as a
-  native JSON schema. Every finding carries severity, path, line range,
-  evidence, root cause, impact, remediation and confidence.
+- **Structured output.** `SecurityReview` / `QualityReview` (summary + findings)
+  is requested as a native JSON schema. Every finding carries severity, path,
+  line range, evidence, root cause, impact, remediation and confidence.
 - **Evidence validation.** Before persistence, every finding is checked against
   the same snapshot: path in the inventory, line range in bounds, and the
   evidence snippet present in the cited lines (small tolerance, numbered lines
@@ -133,9 +140,10 @@ tools while reasoning is enabled.
   cited lines; whatever still fails is dropped and counted.
 - **Cost and limits.** Request limit, tool-call limit, output-token limit, tool
   timeout and whole-run timeout are configurable. Usage and cost
-  (`genai-prices`) are charged to the run and exposed by the API.
-- **Failure isolation.** Without an API key the agent is skipped. If it fails,
-  the deterministic findings are preserved and the run finishes `partial`.
+  (`genai-prices`) are summed across agents and exposed by the API.
+- **Failure isolation.** Without an API key the agents are skipped. If one
+  fails, the other agent and the deterministic findings are preserved, and the
+  run finishes `partial`.
 - **Prompt injection.** Repository content is declared untrusted data in the
   system prompt and the run prompt; instructions found inside files are treated
   as data.
@@ -144,7 +152,7 @@ Configuration (see `.env.example`):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | empty | Empty disables the agent |
+| `OPENAI_API_KEY` | empty | Empty disables the agents |
 | `AUDIT_LLM_MODEL` | `gpt-6-luna` | Model name |
 | `AUDIT_LLM_REASONING_EFFORT` | `low` | `none`/`minimal`/`low`/`medium`/`high` |
 | `AUDIT_LLM_REQUEST_LIMIT` | `24` | Model turns per review |
@@ -215,16 +223,17 @@ deletes the fixture. No secret-like files are committed:
 # Deterministic scanner only
 uv run python -m audit_agent.demo --no-agent
 
-# Full pipeline, including the SecurityAgent (requires OPENAI_API_KEY)
+# Full pipeline, including both agents (requires OPENAI_API_KEY)
 uv run python -m audit_agent.demo
 ```
 
 Expected summary with the agent enabled:
 
 ```text
-Security scan completed: 4 files scanned, 5 finding(s) (critical: 2, high: 1,
-medium: 2). Agent: 1 reported, 1 verified, 0 rejected.
-Status: completed | findings: 5 | tokens: 4534 in / 446 out | cost: $0.000360
+Security scan completed: 4 files scanned, 7 finding(s) (critical: 1, high: 2,
+medium: 4). Agent: 1 reported, 1 verified, 0 rejected. Quality agent: 2 reported,
+2 verified, 0 rejected.
+Status: completed | findings: 7 | tokens: 15148 in / 1104 out | cost: $0.000954
 ```
 
 The deterministic findings are always masked before storage or printing. The
@@ -257,15 +266,15 @@ is intentionally small so it can be migrated to Postgres for production.
 uv run pytest
 ```
 
-The 60 tests cover the API contract, idempotency, HMAC enforcement, event
+The 70 tests cover the API contract, idempotency, HMAC enforcement, event
 recording, service-level claim/stale/retry behavior, snapshot extraction
 (including path traversal), inventory limits, secret detection, secret masking,
 finding persistence, deduplication, audit failure/requeue, the findings API,
-the skill-pack loader, the agent's read-only tools, evidence validation,
-structured-output orchestration with a deterministic model, agent cost
-accounting, and `partial` runs when the agent fails.
+the skill-pack loader, the shared read-only tools, evidence validation,
+structured-output orchestration with a deterministic model for both dimensions,
+agent cost accounting, and `partial` runs when an agent fails.
 
-One extra live test calls the real model. It is skipped by default:
+Two extra live tests call the real model. They are skipped by default:
 
 ```bash
 RUN_LIVE_LLM=1 uv run pytest tests/test_security_agent_live.py -q
@@ -304,17 +313,20 @@ RUN_LIVE_LLM=1 uv run pytest tests/test_security_agent_live.py -q
   capped per review, so a confused model cannot run away with the budget. Cost
   is computed from `genai-prices` and charged to the run.
 - **Agent failure is not audit failure.** A provider outage, timeout or
-  exhausted budget keeps the deterministic findings and marks the run
-  `partial`; only infrastructure failures fail the run and enter the retry
-  budget.
+  exhausted budget keeps the deterministic findings and the other dimension's
+  results, and marks the run `partial`; only infrastructure failures fail the
+  run and enter the retry budget.
+- **One harness per dimension.** Security and quality share tools, evidence
+  validation, correction and usage accounting. A dimension only declares its
+  schema, skill pack, prompt and mapping, so the next agents do not fork the
+  loop.
 - **Traceability data from day one.** The UI is deferred, but stages, attempts,
   errors, tokens, and cost are recorded now.
 
 ## Next step
 
-Add the quality and testing dimensions using the same agent harness (schema,
-read-only tools, evidence validation, usage accounting), then the validator,
-the GitHub Action, and the Telegram conversation.
+Add the testing dimension with the same harness, then the validator, the GitHub
+Action, and the Telegram conversation.
 
 ## Limitations
 
@@ -327,5 +339,7 @@ the GitHub Action, and the Telegram conversation.
   a confidentiality decision, not just a cost decision.
 - The correction round is bounded to one; findings that still fail validation
   are dropped and counted, not retried indefinitely.
+- Both agents run sequentially over the same snapshot; each one pays its own
+  tokens, so enabling both roughly doubles the per-run model cost.
 - SQLite, a single worker and a single model provider are enough for the
   technical exercise, not for horizontal scale.
