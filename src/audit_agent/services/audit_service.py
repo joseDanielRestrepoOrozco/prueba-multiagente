@@ -121,6 +121,7 @@ class AuditService:
                 reviewer=self.quality_agent,
                 label="Quality agent",
                 stage=QUALITY_AGENT_STAGE,
+                announce_skip=False,
             )
 
             findings = self.findings.list_by_run(run.id)
@@ -149,7 +150,7 @@ class AuditService:
                 findings_count=len(findings),
                 prompt_tokens=sum(result.prompt_tokens for result in results),
                 completion_tokens=sum(result.completion_tokens for result in results),
-                cost_usd=sum(result.cost_usd for result in results),
+                cost_usd=sum((result.cost_usd for result in results), 0.0),
             )
             self.runs.complete(run, outcome)
             return outcome
@@ -170,13 +171,18 @@ class AuditService:
         reviewer: SecurityReviewer | QualityReviewer | None,
         label: str,
         stage: str,
+        announce_skip: bool = True,
     ) -> tuple[AgentReviewResult | None, bool]:
         if reviewer is None:
-            self.runs.record_stage(
-                run,
-                stage,
-                f"{label} skipped: no LLM API key configured",
-            )
+            # The security stage keeps its skip event for baseline compatibility;
+            # quality stays silent when disabled so an agent-less run keeps the
+            # same event list it had before the second dimension existed.
+            if announce_skip:
+                self.runs.record_stage(
+                    run,
+                    stage,
+                    f"{label} skipped: no LLM API key configured",
+                )
             return None, False
 
         try:

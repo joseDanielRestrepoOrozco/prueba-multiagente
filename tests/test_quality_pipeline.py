@@ -240,3 +240,42 @@ def test_quality_agent_alone_skips_security_without_failing(session: Session, tm
 
     events = {event.stage: event for event in run_service.list_events(run.id, 200)}
     assert "skipped" in events["analyze_security_agent"].message
+
+
+def test_agentless_event_log_stays_at_baseline(session: Session, tmp_path) -> None:
+    run_service, audit_service, run = _execute(
+        session,
+        tmp_path,
+        security_agent=None,
+        quality_agent=None,
+    )
+
+    outcome = audit_service.execute(run)
+
+    assert isinstance(outcome.cost_usd, float)
+    stages = [event.stage for event in run_service.list_events(run.id, 500)]
+    assert stages == [
+        "queued",
+        "fetch_snapshot",
+        "recon",
+        "analyze_security",
+        "validate",
+        "analyze_security_agent",
+        "summarize",
+        "finished",
+    ]
+
+
+def test_security_only_run_has_no_quality_event(session: Session, tmp_path) -> None:
+    security = FakeReviewer(result=_security_result())
+    run_service, audit_service, run = _execute(
+        session,
+        tmp_path,
+        security_agent=security,
+        quality_agent=None,
+    )
+
+    audit_service.execute(run)
+
+    stages = [event.stage for event in run_service.list_events(run.id, 500)]
+    assert "analyze_quality_agent" not in stages

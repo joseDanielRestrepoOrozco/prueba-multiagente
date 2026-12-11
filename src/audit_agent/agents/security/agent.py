@@ -39,6 +39,14 @@ class SecurityAgent:
             model_settings=model_settings,
         )
 
+    @property
+    def limits(self) -> AgentLimits:
+        return self._runner.limits
+
+    @property
+    def max_findings(self) -> int:
+        return self._runner.max_findings
+
     def review(
         self,
         run: AuditRun,
