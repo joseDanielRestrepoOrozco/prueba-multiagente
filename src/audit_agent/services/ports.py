@@ -82,3 +82,6 @@ class SecurityReviewer(Protocol):
         inventory: Inventory,
         reader: TextReader,
     ) -> AgentReviewResult: ...
+
+
+QualityReviewer = SecurityReviewer

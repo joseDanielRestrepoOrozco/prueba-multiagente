@@ -9,6 +9,7 @@ from audit_agent.domain.time import utcnow
 from audit_agent.services.finding_service import FindingService
 from audit_agent.services.ports import (
     InventoryBuilder,
+    QualityReviewer,
     SecretScanner,
     SecurityReviewer,
     SnapshotFetcher,
@@ -18,16 +19,17 @@ from audit_agent.services.run_service import RunService
 
 logger = logging.getLogger("audit_agent.audit_service")
 
-AGENT_STAGE = "analyze_security_agent"
+SECURITY_AGENT_STAGE = "analyze_security_agent"
+QUALITY_AGENT_STAGE = "analyze_quality_agent"
 
 
 class AuditService:
     """Orchestrates the audit stages for one run.
 
-    The deterministic secret scan is the security baseline. The LLM security
-    agent extends it: its findings are validated against the same snapshot and
-    its usage is charged to the run. A failing agent never discards the
-    baseline: the run finishes as `partial` with the deterministic results.
+    The deterministic secret scan is the security baseline. The LLM agents
+    extend it: their findings are validated against the same snapshot and their
+    usage is charged to the run. A failing agent never discards the baseline or
+    the other agent: the run finishes as `partial` with what succeeded.
     """
 
     def __init__(
@@ -41,6 +43,7 @@ class AuditService:
         scanner: SecretScanner,
         max_findings: int,
         security_agent: SecurityReviewer | None = None,
+        quality_agent: QualityReviewer | None = None,
     ) -> None:
         self.runs = runs
         self.findings = findings
@@ -50,11 +53,14 @@ class AuditService:
         self.scanner = scanner
         self.max_findings = max_findings
         self.security_agent = security_agent
+        self.quality_agent = quality_agent
 
     def execute(self, run: AuditRun) -> RunOutcome:
         snapshot: Snapshot | None = None
-        agent_result: AgentReviewResult | None = None
-        agent_failed = False
+        security_result: AgentReviewResult | None = None
+        quality_result: AgentReviewResult | None = None
+        security_failed = False
+        quality_failed = False
         try:
             if run.started_at is None:
                 run.started_at = utcnow()
@@ -100,31 +106,50 @@ class AuditService:
                 f"{len(findings)} total",
             )
 
-            agent_result, agent_failed = self._run_security_agent(
+            security_result, security_failed = self._run_reviewer(
                 run,
                 inventory,
                 reader,
+                reviewer=self.security_agent,
+                label="Security agent",
+                stage=SECURITY_AGENT_STAGE,
+            )
+            quality_result, quality_failed = self._run_reviewer(
+                run,
+                inventory,
+                reader,
+                reviewer=self.quality_agent,
+                label="Quality agent",
+                stage=QUALITY_AGENT_STAGE,
             )
 
             findings = self.findings.list_by_run(run.id)
             counts = severity_counts(findings)
+            failed = security_failed or quality_failed
 
             summary = self._summarize(
                 inventory,
                 findings,
                 counts,
-                agent_result,
-                agent_failed,
+                security_result,
+                quality_result,
+                security_failed,
+                quality_failed,
             )
             self.runs.record_stage(run, "summarize", summary)
 
+            results = [
+                result
+                for result in (security_result, quality_result)
+                if result is not None
+            ]
             outcome = RunOutcome(
-                status=RunStatus.partial if agent_failed else RunStatus.completed,
+                status=RunStatus.partial if failed else RunStatus.completed,
                 summary=summary,
                 findings_count=len(findings),
-                prompt_tokens=agent_result.prompt_tokens if agent_result else 0,
-                completion_tokens=(agent_result.completion_tokens if agent_result else 0),
-                cost_usd=agent_result.cost_usd if agent_result else 0.0,
+                prompt_tokens=sum(result.prompt_tokens for result in results),
+                completion_tokens=sum(result.completion_tokens for result in results),
+                cost_usd=sum(result.cost_usd for result in results),
             )
             self.runs.complete(run, outcome)
             return outcome
@@ -136,28 +161,32 @@ class AuditService:
             if snapshot is not None:
                 snapshot.close()
 
-    def _run_security_agent(
+    def _run_reviewer(
         self,
         run: AuditRun,
         inventory: Inventory,
         reader: TextReader,
+        *,
+        reviewer: SecurityReviewer | QualityReviewer | None,
+        label: str,
+        stage: str,
     ) -> tuple[AgentReviewResult | None, bool]:
-        if self.security_agent is None:
+        if reviewer is None:
             self.runs.record_stage(
                 run,
-                AGENT_STAGE,
-                "Security agent skipped: no LLM API key configured",
+                stage,
+                f"{label} skipped: no LLM API key configured",
             )
             return None, False
 
         try:
-            result = self.security_agent.review(run, inventory, reader)
-        except Exception as exc:  # noqa: BLE001 - keep the deterministic baseline
-            logger.exception("Security agent failed for run %s", run.id)
+            result = reviewer.review(run, inventory, reader)
+        except Exception as exc:  # noqa: BLE001 - keep the rest of the audit
+            logger.exception("%s failed for run %s", label, run.id)
             self.runs.record_stage(
                 run,
-                AGENT_STAGE,
-                f"Security agent failed: {type(exc).__name__}: {exc}",
+                stage,
+                f"{label} failed: {type(exc).__name__}: {exc}",
                 level="error",
             )
             return None, True
@@ -165,9 +194,9 @@ class AuditService:
         saved = self.findings.save_validated(run.id, result.drafts, reader)
         self.runs.record_stage(
             run,
-            AGENT_STAGE,
+            stage,
             (
-                f"Security agent reported {result.reported} finding(s): "
+                f"{label} reported {result.reported} finding(s): "
                 f"{len(result.drafts)} verified, {result.rejected} rejected, "
                 f"{result.corrections} correction round(s)"
             ),
@@ -189,8 +218,10 @@ class AuditService:
         inventory: Inventory,
         findings: list[Finding],
         counts: dict[str, int],
-        agent_result: AgentReviewResult | None,
-        agent_failed: bool,
+        security_result: AgentReviewResult | None,
+        quality_result: AgentReviewResult | None,
+        security_failed: bool,
+        quality_failed: bool,
     ) -> str:
         if findings:
             summary = (
@@ -205,13 +236,27 @@ class AuditService:
                 "no secrets detected."
             )
 
-        if agent_failed:
-            summary += " Security agent failed; deterministic results were preserved."
-        elif agent_result is not None:
+        if security_result is not None:
             summary += (
-                f" Agent: {agent_result.reported} reported, "
-                f"{len(agent_result.drafts)} verified, "
-                f"{agent_result.rejected} rejected."
+                f" Agent: {security_result.reported} reported, "
+                f"{len(security_result.drafts)} verified, "
+                f"{security_result.rejected} rejected."
             )
+        if quality_result is not None:
+            summary += (
+                f" Quality agent: {quality_result.reported} reported, "
+                f"{len(quality_result.drafts)} verified, "
+                f"{quality_result.rejected} rejected."
+            )
+
+        if security_failed and quality_failed:
+            summary += (
+                " Security agent and Quality agent failed; "
+                "the remaining results were preserved."
+            )
+        elif security_failed:
+            summary += " Security agent failed; deterministic results were preserved."
+        elif quality_failed:
+            summary += " Quality agent failed; the remaining results were preserved."
 
         return summary

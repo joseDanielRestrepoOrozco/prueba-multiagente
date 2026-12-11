@@ -20,7 +20,11 @@ from uuid import uuid4
 
 from sqlmodel import Session
 
-from audit_agent.composition import build_demo_services, build_security_agent
+from audit_agent.composition import (
+    build_demo_services,
+    build_quality_agent,
+    build_security_agent,
+)
 from audit_agent.infrastructure.db import engine, init_db
 from audit_agent.infrastructure.github import LocalSnapshotFetcher
 
@@ -31,6 +35,7 @@ def _write_fake_fixture(root: Path) -> None:
 
     (root / "app.py").write_text(
         "# Fake credentials and a vulnerable endpoint for the local demo.\n"
+        "import json\n"
         "import sqlite3\n\n"
         "from flask import Flask, request\n\n"
         f'AWS_ACCESS_KEY_ID = "{fake_aws_key}"\n'
@@ -43,7 +48,13 @@ def _write_fake_fixture(root: Path) -> None:
         "    cursor = conn.cursor()\n"
         "    # Vulnerable to SQL injection.\n"
         '    cursor.execute("SELECT * FROM users WHERE name = \'" + username + "\'")\n'
-        "    return str(cursor.fetchall())\n",
+        "    return str(cursor.fetchall())\n\n\n"
+        "def load_config(path):\n"
+        "    try:\n"
+        "        with open(path) as handle:\n"
+        "            return json.load(handle)\n"
+        "    except Exception:\n"
+        "        pass\n",
         encoding="utf-8",
     )
     (root / "credentials.env").write_text(
@@ -78,12 +89,14 @@ def main() -> None:
         init_db()
 
         security_agent = build_security_agent() if use_agent else None
+        quality_agent = build_quality_agent() if use_agent else None
 
         with Session(engine) as session:
             run_service, audit_service, finding_service = build_demo_services(
                 session,
                 LocalSnapshotFetcher(target),
                 security_agent=security_agent,
+                quality_agent=quality_agent,
             )
             run, _ = run_service.create_or_get(
                 "local/demo",
@@ -94,7 +107,7 @@ def main() -> None:
             findings = finding_service.list_by_run(run.id)
 
             print(outcome.summary)
-            if security_agent is not None:
+            if security_agent is not None or quality_agent is not None:
                 print(
                     f"Status: {outcome.status.value} | findings: {outcome.findings_count} | "
                     f"tokens: {outcome.prompt_tokens} in / {outcome.completion_tokens} out | "

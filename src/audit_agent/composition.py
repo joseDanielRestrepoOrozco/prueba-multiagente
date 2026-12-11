@@ -2,7 +2,9 @@ from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from sqlmodel import Session
 
-from audit_agent.agents.security.agent import AgentLimits, SecurityAgent
+from audit_agent.agents.quality.agent import QualityAgent
+from audit_agent.agents.review import AgentLimits
+from audit_agent.agents.security.agent import SecurityAgent
 from audit_agent.infrastructure.config import settings
 from audit_agent.infrastructure.github import GitHubSnapshotFetcher
 from audit_agent.infrastructure.inventory import (
@@ -16,7 +18,11 @@ from audit_agent.infrastructure.repositories.runs import SqlRunRepository
 from audit_agent.infrastructure.scanners.secrets import SecretScannerAdapter
 from audit_agent.services.audit_service import AuditService
 from audit_agent.services.finding_service import FindingService
-from audit_agent.services.ports import SecurityReviewer, SnapshotFetcher
+from audit_agent.services.ports import (
+    QualityReviewer,
+    SecurityReviewer,
+    SnapshotFetcher,
+)
 from audit_agent.services.run_service import RunService
 
 
@@ -42,6 +48,7 @@ def build_audit_service(
     run_service: RunService | None = None,
     finding_service: FindingService | None = None,
     security_agent: SecurityReviewer | None = None,
+    quality_agent: QualityReviewer | None = None,
 ) -> AuditService:
     run_service = run_service or build_run_service(session)
     finding_service = finding_service or build_finding_service(session)
@@ -63,6 +70,33 @@ def build_audit_service(
         scanner=SecretScannerAdapter(),
         max_findings=settings.max_findings_per_scan,
         security_agent=security_agent,
+        quality_agent=quality_agent,
+    )
+
+
+def _build_model() -> OpenAIResponsesModel:
+    return OpenAIResponsesModel(
+        settings.llm_model,
+        provider=OpenAIProvider(
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url or None,
+        ),
+    )
+
+
+def _build_limits() -> AgentLimits:
+    return AgentLimits(
+        request_limit=settings.llm_request_limit,
+        tool_calls_limit=settings.llm_tool_calls_limit,
+        output_tokens_limit=settings.llm_output_tokens_limit or None,
+        run_timeout_seconds=settings.llm_request_timeout_seconds,
+    )
+
+
+def _build_model_settings() -> OpenAIResponsesModelSettings:
+    return OpenAIResponsesModelSettings(
+        openai_store=False,
+        openai_reasoning_effort=settings.llm_reasoning_effort,
     )
 
 
@@ -71,27 +105,24 @@ def build_security_agent() -> SecurityAgent | None:
 
     if not settings.llm_api_key:
         return None
-
-    model = OpenAIResponsesModel(
-        settings.llm_model,
-        provider=OpenAIProvider(
-            api_key=settings.llm_api_key,
-            base_url=settings.llm_base_url or None,
-        ),
-    )
     return SecurityAgent(
-        model=model,
-        limits=AgentLimits(
-            request_limit=settings.llm_request_limit,
-            tool_calls_limit=settings.llm_tool_calls_limit,
-            output_tokens_limit=settings.llm_output_tokens_limit or None,
-            run_timeout_seconds=settings.llm_request_timeout_seconds,
-        ),
+        model=_build_model(),
+        limits=_build_limits(),
         max_findings=settings.max_findings_per_scan,
-        model_settings=OpenAIResponsesModelSettings(
-            openai_store=False,
-            openai_reasoning_effort=settings.llm_reasoning_effort,
-        ),
+        model_settings=_build_model_settings(),
+    )
+
+
+def build_quality_agent() -> QualityAgent | None:
+    """Build the quality agent only when an API key is configured."""
+
+    if not settings.llm_api_key:
+        return None
+    return QualityAgent(
+        model=_build_model(),
+        limits=_build_limits(),
+        max_findings=settings.max_findings_per_scan,
+        model_settings=_build_model_settings(),
     )
 
 
@@ -103,6 +134,7 @@ def build_worker_services(session: Session) -> tuple[RunService, AuditService]:
         run_service=run_service,
         finding_service=finding_service,
         security_agent=build_security_agent(),
+        quality_agent=build_quality_agent(),
     )
     return run_service, audit_service
 
@@ -112,6 +144,7 @@ def build_demo_services(
     fetcher: SnapshotFetcher,
     *,
     security_agent: SecurityReviewer | None = None,
+    quality_agent: QualityReviewer | None = None,
 ) -> tuple[RunService, AuditService, FindingService]:
     run_service = build_run_service(session)
     finding_service = build_finding_service(session)
@@ -121,5 +154,6 @@ def build_demo_services(
         run_service=run_service,
         finding_service=finding_service,
         security_agent=security_agent,
+        quality_agent=quality_agent,
     )
     return run_service, audit_service, finding_service
