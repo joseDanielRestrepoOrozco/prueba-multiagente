@@ -38,3 +38,7 @@ Context: security and quality are implemented and verified; the DOCX requires at
 L2 (2026-12-10, implementation): `TestingReview`/`TestingFinding` with severity high|medium|low, a run prompt focused on critical paths, missing coverage vs weak coverage, read-only phrasing and a concrete test in `remediation`; mapping to `Dimension.testing`; thin `TestingAgent` over the shared runner. Pipeline runs security, quality and testing sequentially, sums usage, and joins failure sentences without changing the first two agents' wording. Demo with three live agents: 8 findings, 19777 input / 1548 output tokens, $0.001343, testing agent 1/1 verified.
 
 L3 (2026-12-10, verification): `uv run pytest` 82 passed + 3 live skipped; `uv run ruff check src tests` clean; all three live tests pass with `RUN_LIVE_LLM=1`. The pre-existing advisory about delimiting cited lines in the correction prompt remains a follow-up.
+
+L4 (2026-12-10, RDD assessment): with the feature branch point `0d88fca` as base, the testing candidate is `medium` risk, `under_budget`, `review_due=false` (735 changed lines). The larger boundary `714602d` (including the quality tail the user explicitly left unreviewed when choosing the harness-only review) assesses `high`, but that tail is a previously accepted unreviewed state, not this feature. No native review is due for this candidate; record and continue.
+
+Risk: none (new dimension + additive pipeline wiring; existing behavior is pinned by the suite and the live smoke).
