@@ -30,6 +30,7 @@ services:
       AUDIT_GITHUB_TOKEN: ${AUDIT_GITHUB_TOKEN:-}
       AUDIT_LOG_LEVEL: ${AUDIT_LOG_LEVEL:-INFO}
       AUDIT_WORKER_POLL_INTERVAL_SECONDS: ${AUDIT_WORKER_POLL_INTERVAL_SECONDS:-2}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - ./data:/app/data
     depends_on:
