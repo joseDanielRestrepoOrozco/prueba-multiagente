@@ -95,7 +95,12 @@ def main() -> None:
                 "and an LLM API key to enable it"
             )
             return
-        run_bot(chat_service=chat_service, client=client, stop_event=stop_event)
+        run_bot(
+            chat_service=chat_service,
+            client=client,
+            stop_event=stop_event,
+            poll_timeout=settings.telegram_poll_timeout_seconds,
+        )
 
 
 if __name__ == "__main__":
