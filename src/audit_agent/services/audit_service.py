@@ -13,6 +13,7 @@ from audit_agent.services.ports import (
     SecretScanner,
     SecurityReviewer,
     SnapshotFetcher,
+    TestingReviewer,
     TextReaderFactory,
 )
 from audit_agent.services.run_service import RunService
@@ -21,6 +22,7 @@ logger = logging.getLogger("audit_agent.audit_service")
 
 SECURITY_AGENT_STAGE = "analyze_security_agent"
 QUALITY_AGENT_STAGE = "analyze_quality_agent"
+TESTING_AGENT_STAGE = "analyze_testing_agent"
 
 
 class AuditService:
@@ -44,6 +46,7 @@ class AuditService:
         max_findings: int,
         security_agent: SecurityReviewer | None = None,
         quality_agent: QualityReviewer | None = None,
+        testing_agent: TestingReviewer | None = None,
     ) -> None:
         self.runs = runs
         self.findings = findings
@@ -54,13 +57,16 @@ class AuditService:
         self.max_findings = max_findings
         self.security_agent = security_agent
         self.quality_agent = quality_agent
+        self.testing_agent = testing_agent
 
     def execute(self, run: AuditRun) -> RunOutcome:
         snapshot: Snapshot | None = None
         security_result: AgentReviewResult | None = None
         quality_result: AgentReviewResult | None = None
+        testing_result: AgentReviewResult | None = None
         security_failed = False
         quality_failed = False
+        testing_failed = False
         try:
             if run.started_at is None:
                 run.started_at = utcnow()
@@ -123,10 +129,26 @@ class AuditService:
                 stage=QUALITY_AGENT_STAGE,
                 announce_skip=False,
             )
+            testing_result, testing_failed = self._run_reviewer(
+                run,
+                inventory,
+                reader,
+                reviewer=self.testing_agent,
+                label="Testing agent",
+                stage=TESTING_AGENT_STAGE,
+                announce_skip=False,
+            )
 
             findings = self.findings.list_by_run(run.id)
             counts = severity_counts(findings)
-            failed = security_failed or quality_failed
+            failed = security_failed or quality_failed or testing_failed
+            failed_labels = []
+            if security_failed:
+                failed_labels.append("Security agent")
+            if quality_failed:
+                failed_labels.append("Quality agent")
+            if testing_failed:
+                failed_labels.append("Testing agent")
 
             summary = self._summarize(
                 inventory,
@@ -134,14 +156,14 @@ class AuditService:
                 counts,
                 security_result,
                 quality_result,
-                security_failed,
-                quality_failed,
+                testing_result,
+                failed_labels,
             )
             self.runs.record_stage(run, "summarize", summary)
 
             results = [
                 result
-                for result in (security_result, quality_result)
+                for result in (security_result, quality_result, testing_result)
                 if result is not None
             ]
             outcome = RunOutcome(
@@ -226,8 +248,8 @@ class AuditService:
         counts: dict[str, int],
         security_result: AgentReviewResult | None,
         quality_result: AgentReviewResult | None,
-        security_failed: bool,
-        quality_failed: bool,
+        testing_result: AgentReviewResult | None,
+        failed_labels: list[str],
     ) -> str:
         if findings:
             summary = (
@@ -254,15 +276,21 @@ class AuditService:
                 f"{len(quality_result.drafts)} verified, "
                 f"{quality_result.rejected} rejected."
             )
-
-        if security_failed and quality_failed:
+        if testing_result is not None:
             summary += (
-                " Security agent and Quality agent failed; "
-                "the remaining results were preserved."
+                f" Testing agent: {testing_result.reported} reported, "
+                f"{len(testing_result.drafts)} verified, "
+                f"{testing_result.rejected} rejected."
             )
-        elif security_failed:
+
+        if failed_labels == ["Security agent"]:
             summary += " Security agent failed; deterministic results were preserved."
-        elif quality_failed:
-            summary += " Quality agent failed; the remaining results were preserved."
+        elif len(failed_labels) == 1:
+            summary += (
+                f" {failed_labels[0]} failed; the remaining results were preserved."
+            )
+        elif failed_labels:
+            joined = ", ".join(failed_labels[:-1]) + f" and {failed_labels[-1]}"
+            summary += f" {joined} failed; the remaining results were preserved."
 
         return summary

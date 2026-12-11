@@ -24,6 +24,7 @@ from audit_agent.composition import (
     build_demo_services,
     build_quality_agent,
     build_security_agent,
+    build_testing_agent,
 )
 from audit_agent.infrastructure.db import engine, init_db
 from audit_agent.infrastructure.github import LocalSnapshotFetcher
@@ -90,6 +91,7 @@ def main() -> None:
 
         security_agent = build_security_agent() if use_agent else None
         quality_agent = build_quality_agent() if use_agent else None
+        testing_agent = build_testing_agent() if use_agent else None
 
         with Session(engine) as session:
             run_service, audit_service, finding_service = build_demo_services(
@@ -97,6 +99,7 @@ def main() -> None:
                 LocalSnapshotFetcher(target),
                 security_agent=security_agent,
                 quality_agent=quality_agent,
+                testing_agent=testing_agent,
             )
             run, _ = run_service.create_or_get(
                 "local/demo",
@@ -107,7 +110,10 @@ def main() -> None:
             findings = finding_service.list_by_run(run.id)
 
             print(outcome.summary)
-            if security_agent is not None or quality_agent is not None:
+            if any(
+                agent is not None
+                for agent in (security_agent, quality_agent, testing_agent)
+            ):
                 print(
                     f"Status: {outcome.status.value} | findings: {outcome.findings_count} | "
                     f"tokens: {outcome.prompt_tokens} in / {outcome.completion_tokens} out | "

@@ -85,3 +85,4 @@ class SecurityReviewer(Protocol):
 
 
 QualityReviewer = SecurityReviewer
+TestingReviewer = SecurityReviewer

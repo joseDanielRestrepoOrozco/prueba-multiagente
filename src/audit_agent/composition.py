@@ -5,6 +5,7 @@ from sqlmodel import Session
 from audit_agent.agents.quality.agent import QualityAgent
 from audit_agent.agents.review import AgentLimits
 from audit_agent.agents.security.agent import SecurityAgent
+from audit_agent.agents.testing.agent import TestingAgent
 from audit_agent.infrastructure.config import settings
 from audit_agent.infrastructure.github import GitHubSnapshotFetcher
 from audit_agent.infrastructure.inventory import (
@@ -22,6 +23,7 @@ from audit_agent.services.ports import (
     QualityReviewer,
     SecurityReviewer,
     SnapshotFetcher,
+    TestingReviewer,
 )
 from audit_agent.services.run_service import RunService
 
@@ -49,6 +51,7 @@ def build_audit_service(
     finding_service: FindingService | None = None,
     security_agent: SecurityReviewer | None = None,
     quality_agent: QualityReviewer | None = None,
+    testing_agent: TestingReviewer | None = None,
 ) -> AuditService:
     run_service = run_service or build_run_service(session)
     finding_service = finding_service or build_finding_service(session)
@@ -71,6 +74,7 @@ def build_audit_service(
         max_findings=settings.max_findings_per_scan,
         security_agent=security_agent,
         quality_agent=quality_agent,
+        testing_agent=testing_agent,
     )
 
 
@@ -126,6 +130,19 @@ def build_quality_agent() -> QualityAgent | None:
     )
 
 
+def build_testing_agent() -> TestingAgent | None:
+    """Build the testing agent only when an API key is configured."""
+
+    if not settings.llm_api_key:
+        return None
+    return TestingAgent(
+        model=_build_model(),
+        limits=_build_limits(),
+        max_findings=settings.max_findings_per_scan,
+        model_settings=_build_model_settings(),
+    )
+
+
 def build_worker_services(session: Session) -> tuple[RunService, AuditService]:
     run_service = build_run_service(session)
     finding_service = build_finding_service(session)
@@ -135,6 +152,7 @@ def build_worker_services(session: Session) -> tuple[RunService, AuditService]:
         finding_service=finding_service,
         security_agent=build_security_agent(),
         quality_agent=build_quality_agent(),
+        testing_agent=build_testing_agent(),
     )
     return run_service, audit_service
 
@@ -145,6 +163,7 @@ def build_demo_services(
     *,
     security_agent: SecurityReviewer | None = None,
     quality_agent: QualityReviewer | None = None,
+    testing_agent: TestingReviewer | None = None,
 ) -> tuple[RunService, AuditService, FindingService]:
     run_service = build_run_service(session)
     finding_service = build_finding_service(session)
@@ -155,5 +174,6 @@ def build_demo_services(
         finding_service=finding_service,
         security_agent=security_agent,
         quality_agent=quality_agent,
+        testing_agent=testing_agent,
     )
     return run_service, audit_service, finding_service
