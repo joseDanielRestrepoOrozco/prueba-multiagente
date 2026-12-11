@@ -17,6 +17,7 @@ from audit_agent.infrastructure.repositories.events import SqlEventRepository
 from audit_agent.infrastructure.repositories.findings import SqlFindingRepository
 from audit_agent.infrastructure.repositories.runs import SqlRunRepository
 from audit_agent.infrastructure.repositories.scopes import SqlRunScopeRepository
+from audit_agent.infrastructure.repositories.usage import SqlUsageRepository
 from audit_agent.infrastructure.scanners.secrets import SecretScannerAdapter
 from audit_agent.infrastructure.telegram import TelegramNotifier
 from audit_agent.services.audit_service import AuditService
@@ -29,6 +30,7 @@ from audit_agent.services.ports import (
     TestingReviewer,
 )
 from audit_agent.services.run_service import RunService
+from audit_agent.services.usage_service import UsageService
 
 
 def build_run_service(session: Session) -> RunService:
@@ -159,6 +161,10 @@ def build_notifier() -> TelegramNotifier | None:
         chat_id=settings.telegram_chat_id,
         api_url=settings.telegram_api_url,
     )
+
+
+def build_usage_service(session: Session) -> UsageService:
+    return UsageService(SqlUsageRepository(session))
 
 
 def build_worker_services(session: Session) -> tuple[RunService, AuditService]:

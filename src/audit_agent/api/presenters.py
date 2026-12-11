@@ -3,8 +3,13 @@ from audit_agent.api.schemas import (
     RunEventRead,
     RunRead,
     RunUsage,
+    UsageAuditRead,
+    UsageChatRead,
+    UsageProjectionRead,
+    UsageRead,
 )
 from audit_agent.domain.entities import AuditRun, Finding, RunEvent
+from audit_agent.domain.usage import UsageReport
 
 
 def run_to_read(run: AuditRun) -> RunRead:
@@ -59,4 +64,35 @@ def finding_to_read(finding: Finding) -> FindingRead:
         confidence=finding.confidence,
         evidence_verified=finding.evidence_verified,
         created_at=finding.created_at,
+    )
+
+
+def usage_to_read(report: UsageReport) -> UsageRead:
+    audit = report.audit
+    return UsageRead(
+        window_days=report.window_days,
+        audit=UsageAuditRead(
+            runs=audit.runs,
+            completed=audit.completed,
+            failed=audit.failed,
+            partial=audit.partial,
+            findings=audit.findings,
+            prompt_tokens=audit.prompt_tokens,
+            completion_tokens=audit.completion_tokens,
+            cost_usd=audit.cost_usd,
+        ),
+        chat=UsageChatRead(
+            prompt_tokens=report.chat_prompt_tokens,
+            completion_tokens=report.chat_completion_tokens,
+            cost_usd=report.chat_cost_usd,
+        ),
+        cost_per_run_usd=report.cost_per_run_usd,
+        projections=[
+            UsageProjectionRead(
+                runs_per_month=projection.runs_per_month,
+                projected_audit_cost_usd=projection.projected_audit_cost_usd,
+            )
+            for projection in report.projections
+        ],
+        projected_chat_cost_usd=report.projected_chat_cost_usd,
     )

@@ -5,17 +5,20 @@ from audit_agent.api.presenters import (
     event_to_read,
     finding_to_read,
     run_to_read,
+    usage_to_read,
 )
 from audit_agent.api.schemas import (
     FindingRead,
     RunCreate,
     RunEventRead,
     RunRead,
+    UsageRead,
 )
 from audit_agent.api.security import verify_signature
 from audit_agent.domain.enums import Dimension, Severity
 from audit_agent.services.finding_service import FindingService
 from audit_agent.services.run_service import RunService
+from audit_agent.services.usage_service import UsageService
 
 
 class HealthController:
@@ -92,3 +95,11 @@ class FindingController:
 
     def get_finding(self, finding_id: str) -> FindingRead:
         return finding_to_read(self.findings.get(finding_id))
+
+
+class UsageController:
+    def __init__(self, usage: UsageService) -> None:
+        self.usage = usage
+
+    def get_usage(self, days: int, runs_per_month: int) -> UsageRead:
+        return usage_to_read(self.usage.report(days=days, runs_per_month=runs_per_month))

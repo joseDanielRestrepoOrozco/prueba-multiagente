@@ -96,6 +96,43 @@ class RunEventRead(BaseModel):
     data: dict[str, Any] | None = None
 
 
+class UsageAuditRead(BaseModel):
+    runs: int
+    completed: int
+    failed: int
+    partial: int
+    findings: int
+    prompt_tokens: int
+    completion_tokens: int
+    cost_usd: float
+
+
+class UsageChatRead(BaseModel):
+    prompt_tokens: int
+    completion_tokens: int
+    cost_usd: float
+
+
+class UsageProjectionRead(BaseModel):
+    runs_per_month: int
+    projected_audit_cost_usd: float
+
+
+class UsageRead(BaseModel):
+    """Aggregated cost for a window plus estimated projections.
+
+    Projections apply the observed average cost per run to other volumes; they
+    are estimates, not a billing guarantee.
+    """
+
+    window_days: int
+    audit: UsageAuditRead
+    chat: UsageChatRead
+    cost_per_run_usd: float
+    projections: list[UsageProjectionRead]
+    projected_chat_cost_usd: float
+
+
 class FindingRead(BaseModel):
     id: str
     run_id: str
